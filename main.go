@@ -16,11 +16,14 @@ package main
 import (
 	"github.com/centrifugal/centrifugo/v6/internal/app"
 	"github.com/centrifugal/centrifugo/v6/internal/cli"
+	"github.com/centrifugal/centrifugo/v6/internal/rawdevice"
 )
 
 //go:generate internal/gen/api/generate.sh
 func main() {
-	root := app.Centrifugo(app.Options{})
+	root := app.Centrifugo(app.Options{
+		Extensions: []app.Extension{rawdevice.New()},
+	})
 	// Register helper CLI.
 	// See `centrifugo -h` and https://centrifugal.dev/docs/server/console_commands.
 	root.AddCommand(

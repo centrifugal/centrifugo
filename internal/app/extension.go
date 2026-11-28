@@ -50,6 +50,7 @@ type Components struct {
 	ConfigFile        string
 	Container         *config.Container
 	Node              *centrifuge.Node
+	Broker            centrifuge.Broker
 	ClientHandler     *client.Handler
 	HTTPExecutor      *api.Executor
 	GRPCExecutor      *api.Executor

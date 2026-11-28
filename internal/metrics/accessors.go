@@ -52,6 +52,18 @@ var (
 	HTTPRequestsTotal *prometheus.CounterVec
 )
 
+// Raw device metrics - exported for use by the rawdevice package.
+var (
+	RawDeviceConnections                prometheus.Gauge
+	RawDeviceUnauthenticatedConnections prometheus.Gauge
+	RawDeviceConnectionsTotal           prometheus.Counter
+	RawDeviceAuthTotal                  *prometheus.CounterVec
+	RawDeviceMessagesTotal              *prometheus.CounterVec
+	RawDeviceDroppedTotal               *prometheus.CounterVec
+	RawDeviceSlowConsumerClosedTotal    prometheus.Counter
+	RawDeviceCommandSubscriptions       prometheus.Gauge
+)
+
 // Postgres broker metrics exported for use by pgmapbroker and pgstreambroker.
 //
 // All carry a postgres_ name prefix: these are Postgres-specific (outbox,

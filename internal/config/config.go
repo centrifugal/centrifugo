@@ -74,6 +74,8 @@ type Config struct {
 
 	// WebSocket configuration. This transport is enabled by default.
 	WebSocket configtypes.WebSocket `mapstructure:"websocket" json:"websocket" envconfig:"websocket" toml:"websocket" yaml:"websocket" doc:"Configures the bidirectional WebSocket transport (enabled by default): message size limits, compression, ping/pong, and write timeouts."`
+	// RawDevice configures the legacy raw WebSocket device endpoint. It is disabled by default.
+	RawDevice configtypes.RawDevice `mapstructure:"raw_device" json:"raw_device" envconfig:"raw_device" toml:"raw_device" yaml:"raw_device" doc:"Configures the legacy raw WebSocket device endpoint (disabled by default): path, connection limits, timeouts, channels, and allowed origins."`
 	// SSE is a configuration for Server-Sent Events based bidirectional emulation transport.
 	SSE configtypes.SSE `mapstructure:"sse" json:"sse" envconfig:"sse" toml:"sse" yaml:"sse" doc:"Configures the bidirectional Server-Sent Events (EventSource) transport, which relies on the emulation endpoint. Disabled by default."`
 	// HTTPStream is a configuration for HTTP streaming based bidirectional emulation transport.

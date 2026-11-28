@@ -9,6 +9,86 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestValidateRawDevice(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		c := defaultConfig(t)
+		require.False(t, c.RawDevice.Enabled)
+		require.Equal(t, "/socket", c.RawDevice.Path)
+		require.Equal(t, 65536, c.RawDevice.MaxMessageSize)
+		require.Equal(t, 64, c.RawDevice.WriteQueueSize)
+		require.Equal(t, 120*time.Second, c.RawDevice.ReadTimeout.ToDuration())
+		require.Equal(t, 10*time.Second, c.RawDevice.WriteTimeout.ToDuration())
+		require.Equal(t, 300*time.Second, c.RawDevice.IdleTimeout.ToDuration())
+		require.Equal(t, 10*time.Second, c.RawDevice.AuthTimeout.ToDuration())
+		require.Equal(t, time.Duration(0), c.RawDevice.PingInterval.ToDuration())
+		require.Equal(t, 10*time.Second, c.RawDevice.PongTimeout.ToDuration())
+		require.Equal(t, 0, c.RawDevice.MaxUpstreamMessagesPerSecond)
+		require.Equal(t, 0, c.RawDevice.MaxUpstreamMessageBurst)
+		require.Equal(t, 0, c.RawDevice.MaxConnectionsPerSecond)
+		require.Equal(t, 0, c.RawDevice.MaxConnectionsPerIPPerSecond)
+		require.False(t, c.RawDevice.TrustForwardedFor)
+		require.Equal(t, "$device:auth", c.RawDevice.AuthChannel)
+		require.Equal(t, "$device:", c.RawDevice.EventChannelPrefix)
+		require.Equal(t, ":cmd", c.RawDevice.CommandChannelSuffix)
+		require.Equal(t, "$connection:", c.RawDevice.ConnectionResponsePrefix)
+		require.Empty(t, c.RawDevice.AllowedOrigins)
+		require.NoError(t, c.Validate())
+	})
+
+	t.Run("enabled defaults are valid", func(t *testing.T) {
+		c := defaultConfig(t)
+		c.RawDevice.Enabled = true
+		require.NoError(t, c.Validate())
+	})
+
+	t.Run("disabled config is not strictly validated", func(t *testing.T) {
+		c := defaultConfig(t)
+		c.RawDevice.Path = "invalid"
+		require.NoError(t, c.Validate())
+	})
+
+	tests := []struct {
+		name   string
+		mutate func(rd *configtypes.RawDevice)
+	}{
+		{name: "path without leading slash", mutate: func(rd *configtypes.RawDevice) { rd.Path = "socket" }},
+		{name: "root path", mutate: func(rd *configtypes.RawDevice) { rd.Path = "/" }},
+		{name: "path with braces", mutate: func(rd *configtypes.RawDevice) { rd.Path = "/sock{et}" }},
+		{name: "negative max connections", mutate: func(rd *configtypes.RawDevice) { rd.MaxConnections = -1 }},
+		{name: "negative unauthenticated", mutate: func(rd *configtypes.RawDevice) { rd.MaxUnauthenticatedConnections = -1 }},
+		{name: "negative per device", mutate: func(rd *configtypes.RawDevice) { rd.MaxConnectionsPerDevice = -1 }},
+		{name: "zero message size", mutate: func(rd *configtypes.RawDevice) { rd.MaxMessageSize = 0 }},
+		{name: "zero write queue", mutate: func(rd *configtypes.RawDevice) { rd.WriteQueueSize = 0 }},
+		{name: "zero read timeout", mutate: func(rd *configtypes.RawDevice) { rd.ReadTimeout = 0 }},
+		{name: "zero write timeout", mutate: func(rd *configtypes.RawDevice) { rd.WriteTimeout = 0 }},
+		{name: "zero idle timeout", mutate: func(rd *configtypes.RawDevice) { rd.IdleTimeout = 0 }},
+		{name: "zero auth timeout", mutate: func(rd *configtypes.RawDevice) { rd.AuthTimeout = 0 }},
+		{name: "empty auth channel", mutate: func(rd *configtypes.RawDevice) { rd.AuthChannel = "" }},
+		{name: "wildcard auth channel", mutate: func(rd *configtypes.RawDevice) { rd.AuthChannel = "$device:*" }},
+		{name: "event prefix with space", mutate: func(rd *configtypes.RawDevice) { rd.EventChannelPrefix = "$device: " }},
+		{name: "empty command suffix", mutate: func(rd *configtypes.RawDevice) { rd.CommandChannelSuffix = "" }},
+		{name: "empty response prefix", mutate: func(rd *configtypes.RawDevice) { rd.ConnectionResponsePrefix = "" }},
+		{name: "negative ping interval", mutate: func(rd *configtypes.RawDevice) { rd.PingInterval = -1 }},
+		{name: "negative pong timeout", mutate: func(rd *configtypes.RawDevice) { rd.PongTimeout = -1 }},
+		{name: "ping without pong timeout", mutate: func(rd *configtypes.RawDevice) {
+			rd.PingInterval = configtypes.Duration(time.Second)
+			rd.PongTimeout = 0
+		}},
+		{name: "negative message rate", mutate: func(rd *configtypes.RawDevice) { rd.MaxUpstreamMessagesPerSecond = -1 }},
+		{name: "negative message burst", mutate: func(rd *configtypes.RawDevice) { rd.MaxUpstreamMessageBurst = -1 }},
+		{name: "negative connections rate", mutate: func(rd *configtypes.RawDevice) { rd.MaxConnectionsPerSecond = -1 }},
+		{name: "negative per-ip rate", mutate: func(rd *configtypes.RawDevice) { rd.MaxConnectionsPerIPPerSecond = -1 }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := defaultConfig(t)
+			c.RawDevice.Enabled = true
+			tc.mutate(&c.RawDevice)
+			require.Error(t, c.Validate())
+		})
+	}
+}
+
 func TestValidatePublicationDataFormat(t *testing.T) {
 	tests := []struct {
 		name    string

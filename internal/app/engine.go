@@ -165,6 +165,7 @@ func (a *App) configureEngines() error {
 	}
 
 	node.SetBroker(broker)
+	a.broker = broker
 	node.SetPresenceManager(presenceManager)
 	return nil
 }

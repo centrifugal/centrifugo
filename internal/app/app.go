@@ -68,6 +68,7 @@ type App struct {
 	keepHeadersInContext bool
 	nodeCfg              centrifuge.Config
 	node                 *centrifuge.Node
+	broker               centrifuge.Broker
 	tokenVerifier        *jwtverify.VerifierJWT
 	subTokenVerifier     *jwtverify.VerifierJWT
 	clientHandler        *client.Handler
@@ -533,6 +534,7 @@ func (a *App) setupHandlers() error {
 		ConfigFile:        a.configFile,
 		Container:         cfgContainer,
 		Node:              node,
+		Broker:            a.broker,
 		ClientHandler:     a.clientHandler,
 		HTTPExecutor:      a.httpAPIExecutor,
 		GRPCExecutor:      a.grpcAPIExecutor,

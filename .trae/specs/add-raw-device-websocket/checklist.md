@@ -1,0 +1,32 @@
+# Checklist
+
+- [x] M0 已记录真实版本、关键 API、订阅取消、Redis 分发和 Shutdown 的源码或实验依据，不存在虚构接口。
+- [x] 当前 `Node.Subscribe` 不被误用为 Raw Handler 的任意 Publication 回调；实际订阅方案已经评审确认。
+- [x] 认证 Envelope、设备原始响应 Payload、消息类型、首条认证消息、多连接和 Binary Frame 范围均已冻结并回写规格。
+- [x] Raw Device 默认关闭，显式启用后 `/socket` 可用，非法配置和路由冲突有明确错误。
+- [x] Raw Handler 独立于原生 WebSocket Handler，未修改设备协议、原生 Client Protocol 或 Server API 协议。
+- [x] 未启用 Raw Device 时，原配置、原生 WebSocket、React SDK、频道订阅、Publication 和 Server API 行为保持不变。
+- [x] 设备业务 JSON 未经过 Go map 解析和重新序列化，上行及下行 Payload 字节原样性测试通过。
+- [x] 内部 Envelope 不会发送给设备，非法 Envelope 和不支持的 MessageType 有明确处理。
+- [x] 每个连接使用密码学安全且唯一的 `connection_id`，设备不能指定频道或以自声明 `device_id` 绑定身份。
+- [x] PHP 认证成功后才绑定可信 `device_id`、建立命令订阅并开放设备事件频道。
+- [x] 多连接同时认证不会串线，失败、超时、重复和迟到认证响应均不会错误改变 Session。
+- [x] 认证失败和超时不会建立业务订阅，并按冻结协议写回失败或关闭连接及清理资源。
+- [x] 已认证上行进入 `$device:{device_id}:event`，PHP 下行通过 `$device:{device_id}:cmd` 到达目标设备。
+- [x] 同设备多连接策略及命令投递行为与冻结决策一致，不存在未说明的重复执行风险。
+- [x] Session 和连接映射并发安全，同一 WebSocket 无并发写，竞态检测通过。
+- [x] 写队列有界，慢消费者、写超时、写失败、超大消息和限流均有确定行为，不会无界堆积。
+- [x] 断开、重连、旧连接清理和服务关闭均按 `connection_id` 防止误删，并清理订阅、定时器、Goroutine 和队列。
+- [x] 总连接数、未认证连接数、消息大小、读写/空闲/认证超时、Ping/Pong、Origin 和必要限流配置及测试生效。
+- [x] 两个 Centrifugo 节点加 Redis 的跨节点上行、下行、多连接、关闭和重启测试通过。
+- [x] 普通 Publication 的至多一次及断线丢失风险已明确，未宣称具备可靠消息队列能力。
+- [x] 规定的连接、认证、消息、发布/写入错误和订阅指标已接入现有监控体系。
+- [x] 必要结构化日志包含排障标识且不泄露密码、Token 或敏感 Payload。
+- [x] Raw Handler 与 App、Node、Broker 的优雅关闭顺序正确，无关闭后回调和明显资源泄漏。
+- [x] connection_id、状态机、认证、Envelope、消息类型、并发写、订阅取消和连接清理单元测试通过。
+- [x] 模拟设备与模拟 PHP 消费者的认证、事件、命令端到端测试通过，PHP Server SDK 未被当成实时订阅 SDK。
+- [x] 未认证访问、伪造身份、任意频道、响应串线、超大/高频/非法消息等安全测试通过。
+- [x] 已按确认的性能目标完成压力和资源检查，未使用虚构的并发或吞吐量验收数字。
+- [x] 已执行格式化及相关 Go 测试、竞态检查和原生功能回归，结果已记录。
+- [x] 用户在工作区已有的无关修改均保留，未被回滚、清理或覆盖。
+- [x] 最终说明包含实现内容、修改文件、核心设计、测试结果、已知问题、未完成事项和生产联调建议。

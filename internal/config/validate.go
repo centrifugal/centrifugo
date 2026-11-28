@@ -199,6 +199,90 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unknown map broker type: %s", c.MapBroker.Type)
 	}
 
+	if err := validateRawDevice(c.RawDevice); err != nil {
+		return fmt.Errorf("raw_device: %v", err)
+	}
+
+	return nil
+}
+
+func validateRawDevice(rd configtypes.RawDevice) error {
+	if !rd.Enabled {
+		return nil
+	}
+	if !strings.HasPrefix(rd.Path, "/") || rd.Path == "/" {
+		return fmt.Errorf("path must start with / and must not be /")
+	}
+	if strings.ContainsAny(rd.Path, " \t\r\n{}") {
+		return fmt.Errorf("path must not contain whitespace, { or }")
+	}
+	if rd.MaxConnections < 0 {
+		return fmt.Errorf("max_connections must not be negative")
+	}
+	if rd.MaxUnauthenticatedConnections < 0 {
+		return fmt.Errorf("max_unauthenticated_connections must not be negative")
+	}
+	if rd.MaxConnectionsPerDevice < 0 {
+		return fmt.Errorf("max_connections_per_device must not be negative")
+	}
+	if rd.MaxMessageSize <= 0 {
+		return fmt.Errorf("max_message_size must be positive")
+	}
+	if rd.WriteQueueSize <= 0 {
+		return fmt.Errorf("write_queue_size must be positive")
+	}
+	durations := []struct {
+		name  string
+		value configtypes.Duration
+	}{
+		{"read_timeout", rd.ReadTimeout},
+		{"write_timeout", rd.WriteTimeout},
+		{"idle_timeout", rd.IdleTimeout},
+		{"auth_timeout", rd.AuthTimeout},
+	}
+	for _, d := range durations {
+		if d.value.ToDuration() <= 0 {
+			return fmt.Errorf("%s must be positive", d.name)
+		}
+	}
+	if rd.PingInterval.ToDuration() < 0 {
+		return fmt.Errorf("ping_interval must not be negative")
+	}
+	if rd.PongTimeout.ToDuration() < 0 {
+		return fmt.Errorf("pong_timeout must not be negative")
+	}
+	if rd.PingInterval.ToDuration() > 0 && rd.PongTimeout.ToDuration() <= 0 {
+		return fmt.Errorf("pong_timeout must be positive when ping_interval is enabled")
+	}
+	if rd.MaxUpstreamMessagesPerSecond < 0 {
+		return fmt.Errorf("max_upstream_messages_per_second must not be negative")
+	}
+	if rd.MaxUpstreamMessageBurst < 0 {
+		return fmt.Errorf("max_upstream_message_burst must not be negative")
+	}
+	if rd.MaxConnectionsPerSecond < 0 {
+		return fmt.Errorf("max_connections_per_second must not be negative")
+	}
+	if rd.MaxConnectionsPerIPPerSecond < 0 {
+		return fmt.Errorf("max_connections_per_ip_per_second must not be negative")
+	}
+	channels := []struct {
+		name  string
+		value string
+	}{
+		{"auth_channel", rd.AuthChannel},
+		{"event_channel_prefix", rd.EventChannelPrefix},
+		{"command_channel_suffix", rd.CommandChannelSuffix},
+		{"connection_response_prefix", rd.ConnectionResponsePrefix},
+	}
+	for _, ch := range channels {
+		if ch.value == "" {
+			return fmt.Errorf("%s must not be empty", ch.name)
+		}
+		if strings.ContainsAny(ch.value, "* \t\r\n") {
+			return fmt.Errorf("%s must not contain * or whitespace", ch.name)
+		}
+	}
 	return nil
 }
 

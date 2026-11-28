@@ -100,6 +100,16 @@ type Registry struct {
 	connLimitReached  prometheus.Counter
 	httpRequestsTotal *prometheus.CounterVec
 
+	// Raw device metrics.
+	rawDeviceConnections             prometheus.Gauge
+	rawDeviceUnauthenticatedConns    prometheus.Gauge
+	rawDeviceConnectionsTotal        prometheus.Counter
+	rawDeviceAuthTotal               *prometheus.CounterVec
+	rawDeviceMessagesTotal           *prometheus.CounterVec
+	rawDeviceDroppedTotal            *prometheus.CounterVec
+	rawDeviceSlowConsumerClosedTotal prometheus.Counter
+	rawDeviceCommandSubscriptions    prometheus.Gauge
+
 	// PostgreSQL-specific broker metrics. Cleanup is Postgres-specific here (only
 	// the PG stream broker prunes rows, with PG table names in the "pass" label),
 	// so it carries the postgres_ prefix like the rest. Metrics emitted by both
@@ -146,6 +156,15 @@ func Init(cfg Config) error {
 
 	ConnLimitReached = reg.connLimitReached
 	HTTPRequestsTotal = reg.httpRequestsTotal
+
+	RawDeviceConnections = reg.rawDeviceConnections
+	RawDeviceUnauthenticatedConnections = reg.rawDeviceUnauthenticatedConns
+	RawDeviceConnectionsTotal = reg.rawDeviceConnectionsTotal
+	RawDeviceAuthTotal = reg.rawDeviceAuthTotal
+	RawDeviceMessagesTotal = reg.rawDeviceMessagesTotal
+	RawDeviceDroppedTotal = reg.rawDeviceDroppedTotal
+	RawDeviceSlowConsumerClosedTotal = reg.rawDeviceSlowConsumerClosedTotal
+	RawDeviceCommandSubscriptions = reg.rawDeviceCommandSubscriptions
 
 	BrokerPostgresCleanupRemovedTotal = reg.brokerPostgresCleanupRemovedTotal
 	BrokerPostgresOutboxCursorLagSeconds = reg.brokerPostgresOutboxCursorLagSeconds
@@ -321,6 +340,56 @@ func newRegistry(cfg Config) (*Registry, error) {
 		[]string{"path", "method", "status"},
 	)
 
+	// Raw device metrics.
+	m.rawDeviceConnections = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_connections",
+		Help:        "Current number of raw device WebSocket connections.",
+		ConstLabels: constLabels,
+	})
+	m.rawDeviceUnauthenticatedConns = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_unauthenticated_connections",
+		Help:        "Current number of unauthenticated raw device WebSocket connections.",
+		ConstLabels: constLabels,
+	})
+	m.rawDeviceConnectionsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_connections_total",
+		Help:        "Total number of accepted raw device WebSocket connections.",
+		ConstLabels: constLabels,
+	})
+	m.rawDeviceAuthTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_auth_total",
+		Help:        "Total raw device authentication results by outcome.",
+		ConstLabels: constLabels,
+	}, []string{"result"})
+	m.rawDeviceMessagesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_messages_total",
+		Help:        "Total raw device messages by direction.",
+		ConstLabels: constLabels,
+	}, []string{"direction"})
+	m.rawDeviceDroppedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_dropped_total",
+		Help:        "Total dropped raw device events by reason.",
+		ConstLabels: constLabels,
+	}, []string{"reason"})
+	m.rawDeviceSlowConsumerClosedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_slow_consumer_closed_total",
+		Help:        "Total raw device connections closed because the write queue was full.",
+		ConstLabels: constLabels,
+	})
+	m.rawDeviceCommandSubscriptions = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_command_subscriptions",
+		Help:        "Current number of active raw device command channel subscriptions.",
+		ConstLabels: constLabels,
+	})
+
 	// Postgres-specific broker metrics carry a postgres_ name prefix. Cleanup is
 	// Postgres-specific here: only the PG stream broker prunes rows (the "pass"
 	// label is the PG table being cleaned), so it is not the generic cleanup
@@ -384,6 +453,14 @@ func newRegistry(cfg Config) (*Registry, error) {
 		m.sharedPollProxyResponseItems,
 		m.connLimitReached,
 		m.httpRequestsTotal,
+		m.rawDeviceConnections,
+		m.rawDeviceUnauthenticatedConns,
+		m.rawDeviceConnectionsTotal,
+		m.rawDeviceAuthTotal,
+		m.rawDeviceMessagesTotal,
+		m.rawDeviceDroppedTotal,
+		m.rawDeviceSlowConsumerClosedTotal,
+		m.rawDeviceCommandSubscriptions,
 		m.brokerPostgresCleanupRemovedTotal,
 		m.brokerPostgresOutboxCursorLagSeconds,
 		m.mapBrokerPostgresOutboxCursorLagSeconds,
