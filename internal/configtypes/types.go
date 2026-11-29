@@ -369,6 +369,9 @@ type Prometheus struct {
 	InstrumentHTTPHandlers bool `mapstructure:"instrument_http_handlers" json:"instrument_http_handlers" envconfig:"instrument_http_handlers" yaml:"instrument_http_handlers" toml:"instrument_http_handlers" doc:"Enables extra Prometheus instrumentation of HTTP handlers to track response status codes. Adds some overhead."`
 	// RecoveredPublicationsHistogram enables a histogram to track the distribution of recovered publications number.
 	RecoveredPublicationsHistogram bool `mapstructure:"recovered_publications_histogram" json:"recovered_publications_histogram" envconfig:"recovered_publications_histogram" yaml:"recovered_publications_histogram" toml:"recovered_publications_histogram" doc:"Enables a Prometheus histogram tracking the number of publications recovered per client recovery request."`
+	// PublicationWriteLagHistogram enables a histogram of the time from publication
+	// to the end of writing the publication to a client connection.
+	PublicationWriteLagHistogram bool `mapstructure:"publication_write_lag_histogram" json:"publication_write_lag_histogram" envconfig:"publication_write_lag_histogram" yaml:"publication_write_lag_histogram" toml:"publication_write_lag_histogram" doc:"Enables a Prometheus histogram of the time from publishing a publication to the end of writing it to each subscribed client connection. Observed per publication per connection, so adds some overhead."`
 	// NativeHistograms switches Centrifugo's Histogram instruments and the
 	// underlying centrifuge library's distribution metrics to Prometheus
 	// native (sparse, exponential) histogram schema with no explicit buckets

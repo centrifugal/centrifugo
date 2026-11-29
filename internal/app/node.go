@@ -22,6 +22,7 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     "centrifugo",
 		EnableRecoveredPublicationsHistogram: appCfg.Prometheus.RecoveredPublicationsHistogram,
+		EnablePublicationWriteLagHistogram:   appCfg.Prometheus.PublicationWriteLagHistogram,
 		EnableNativeHistograms:               appCfg.Prometheus.NativeHistograms,
 		RegistererGatherer:                   a.metricsRegistry,
 	}
