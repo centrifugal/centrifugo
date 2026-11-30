@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 	github.com/aws/smithy-go v1.28.11
-	github.com/centrifugal/centrifuge v0.40.2-0.20261129090853-2509ee6dd085
+	github.com/centrifugal/centrifuge v0.40.2-0.20261130164511-7cc792c292fb
 	github.com/centrifugal/protocol v0.23.1
 	github.com/cristalhq/jwt/v5 v5.4.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
@@ -33,8 +33,8 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/quic-go/quic-go v0.64.1 // TODO: v0.65.0 needs webtransport-go with HTTPStream (*Stream, error) support, see internal/middleware/log.go.
-	github.com/quic-go/webtransport-go v0.13.0
+	github.com/quic-go/quic-go v0.66.0
+	github.com/quic-go/webtransport-go v0.14.0
 	github.com/rakutentech/jwk-go v1.2.0
 	github.com/redis/rueidis v1.0.80
 	github.com/rs/zerolog v1.35.1

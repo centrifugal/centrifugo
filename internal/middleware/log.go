@@ -58,8 +58,7 @@ func (lrw *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hijacker.Hijack()
 }
 
-// TODO: once quic-go is upgraded to v0.65.0 or later, HTTPStream must return
-// (*http3.Stream, error) to match the http3.HTTPStreamer interface.
+// HTTPStream implements http3.HTTPStreamer, needed for WebTransport.
 func (lrw *statusResponseWriter) HTTPStream() *http3.Stream {
 	return lrw.ResponseWriter.(http3.HTTPStreamer).HTTPStream()
 }
@@ -67,6 +66,11 @@ func (lrw *statusResponseWriter) HTTPStream() *http3.Stream {
 // Flush implements http.Flusher.
 func (lrw *statusResponseWriter) Flush() {
 	lrw.ResponseWriter.(http.Flusher).Flush()
+}
+
+// FlushError lets http.ResponseController report flush errors of the wrapped writer.
+func (lrw *statusResponseWriter) FlushError() error {
+	return http.NewResponseController(lrw.ResponseWriter).Flush()
 }
 
 // Unwrap is required for http.ResponseController.
