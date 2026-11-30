@@ -18,7 +18,8 @@ import (
 
 // answerHoleProxy forwards TCP to Redis and, while hole is on, drops what
 // Redis answers without closing the connection: an answer lost on a live
-// connection (a black hole without a reset).
+// connection (a black hole without a reset). A connection which lost answers
+// is reset by the first answer after the hole.
 func answerHoleProxy(t *testing.T, target string) (addr string, hole *atomic.Bool) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -40,10 +41,23 @@ func answerHoleProxy(t *testing.T, target string) (addr string, hole *atomic.Boo
 			go func() { _, _ = io.Copy(s, c) }()
 			go func() {
 				buf := make([]byte, 32*1024)
+				// dropped: this connection lost answers. Its stream is broken
+				// for good: TCP never delivers later bytes after lost ones, it
+				// retransmits or resets. Forwarding later answers would model
+				// an impossible network and desynchronize the client's
+				// pipeline (later answers matched to the lost ones' commands),
+				// so once the hole is off the connection is reset instead.
+				dropped := false
 				for {
 					n, err := s.Read(buf)
-					if n > 0 && !hole.Load() {
-						if _, werr := c.Write(buf[:n]); werr != nil {
+					if n > 0 {
+						if hole.Load() {
+							dropped = true
+						} else if dropped {
+							_ = c.Close()
+							_ = s.Close()
+							return
+						} else if _, werr := c.Write(buf[:n]); werr != nil {
 							return
 						}
 					}
