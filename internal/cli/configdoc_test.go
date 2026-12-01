@@ -35,7 +35,7 @@ func TestDocumentStructSkipsUnexportedFieldsOfAnyStruct(t *testing.T) {
 		Visible string `json:"visible" doc:"shown"`
 		hidden  map[string]string
 	}
-	docs := documentStruct(sample{}, "", 1)
+	docs := documentStruct(sample{Visible: "v", hidden: map[string]string{}}, "", 1)
 	if len(docs) != 1 || docs[0].Name != "visible" {
 		t.Fatalf("want only the exported field, got %+v", docs)
 	}
