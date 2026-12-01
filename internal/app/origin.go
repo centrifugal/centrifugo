@@ -31,7 +31,7 @@ func getCheckOrigin(cfg config.Config) (func(r *http.Request) bool, error) {
 	if err != nil {
 		return nil, logFatal(err, "error creating origin checker")
 	}
-	if len(allowedOrigins) == 1 && allowedOrigins[0] == "*" {
+	if allowsAnyOrigin(cfg) {
 		// Fast path for *.
 		warnAllowedOriginsOnce.Do(func() {
 			log.Warn().Msg("usage of allowed_origins * is discouraged for security reasons, consider setting exact list of origins")
@@ -48,4 +48,10 @@ func getCheckOrigin(cfg config.Config) (func(r *http.Request) bool, error) {
 		}
 		return true
 	}, nil
+}
+
+// allowsAnyOrigin reports whether allowed_origins is set to "*".
+func allowsAnyOrigin(cfg config.Config) bool {
+	allowedOrigins := cfg.Client.AllowedOrigins
+	return len(allowedOrigins) == 1 && allowedOrigins[0] == "*"
 }
