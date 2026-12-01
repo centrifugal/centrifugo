@@ -30,3 +30,4 @@ vendor/
 tmp/
 .rocks/
 .claude/
+centrifugo.exe

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/rs/zerolog/log"
 )
 
 // publisher publishes messages into the broker. *centrifuge.Node implements it.
@@ -307,6 +308,10 @@ func (m *manager) Dispatch(channel string, data []byte) {
 }
 
 func (m *manager) dispatchAuthResponse(channel string, data []byte) {
+	log.Debug().
+		Str("data", string(data)).
+		Str("channel", channel).
+		Msg("raw device authentication response received")
 	env, err := decodeAuthResponse(data)
 	if err != nil {
 		m.counters.invalidAuthResponses.Add(1)

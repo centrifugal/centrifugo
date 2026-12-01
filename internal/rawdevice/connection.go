@@ -117,6 +117,14 @@ func readCloseReason(err error) closeReason {
 
 // handleFrame returns false when the read loop must stop.
 func (c *connection) handleFrame(messageType int, data []byte) bool {
+	log.Debug().
+		Str("connection_id", c.id).
+		Str("remote_addr", c.remoteAddr).
+		Int("message_type", messageType).
+		Int("message_size", len(data)).
+		Str("session_state", c.session.stateValue().String()).
+		Msg("raw device message received")
+
 	switch messageType {
 	case websocket.TextMessage:
 	case websocket.BinaryMessage:
@@ -165,9 +173,17 @@ func (c *connection) handleFirstMessage(data []byte) bool {
 	}
 	envelope := encodeUpstream("", c.id, "", websocket.TextMessage, data)
 	if _, err := c.publisher.Publish(c.cfg.AuthChannel, envelope); err != nil {
-		log.Warn().Err(err).Str("connection_id", c.id).Msg("error publishing raw device auth request")
+		log.Warn().
+			Err(err).
+			Str("connection_id", c.id).
+			Str("channel", c.cfg.AuthChannel).
+			Msg("error publishing raw device auth request")
 		c.mgr.counters.publishErrors.Add(1)
 	} else {
+		log.Debug().
+			Str("connection_id", c.id).
+			Str("channel", c.cfg.AuthChannel).
+			Msg("raw device auth request published")
 		metricsMessage("upstream")
 	}
 	return true

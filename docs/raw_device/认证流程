@@ -1,0 +1,111 @@
+
+
+## **一、Raw Handler 实际连接认证流程**
+
+源码：[`internal/rawdevice/handler.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/handler.go?utm_source=chatgpt.com)
+
+设备连接时，实际执行顺序如下：
+
+```
+
+设备
+  │
+  │ 1. HTTP WebSocket Upgrade 请求
+  ▼
+Raw Device Handler: ServeHTTP()
+  │
+  ├── 检查 Origin
+  ├── 检查连接速率、IP 速率、连接数量
+  ├── 生成 connection_id
+  ├── 内部订阅 $connection:{id}:response
+  │
+  ▼
+WebSocket Upgrade 成功
+  │
+  ▼
+connection.run()
+  │
+  │ 2. 设备发送第一条 JSON 消息（登录信息）
+  ▼
+handleFirstMessage()
+  │
+  ├── 检查 JSON 格式
+  ├── 状态切换为 AUTHENTICATING
+  └── 发布到 $device:auth
+        │
+        ▼
+      PHP 业务认证
+        │
+        │ 3. PHP 返回认证结果
+        ▼
+      $connection:{id}:response
+        │
+        ▼
+      handleAuthResponse()
+        │
+        ├── 验证 connection_id
+        ├── 验证 device_id
+        ├── 绑定可信设备身份
+        ├── 内部订阅 $device:{id}:cmd
+        └── 状态切换为 AUTHENTICATED
+
+```
+
+## **二、源码验证结果**
+
+| 源文件                                                                                                                           | 实际职责                            |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| [`handler.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/handler.go?utm_source=chatgpt.com)       | HTTP 接入、限流、生成连接 ID、升级 WebSocket |
+| [`connection.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/connection.go?utm_source=chatgpt.com) | 设备消息处理、业务认证、上下行消息               |
+| [`session.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/session.go?utm_source=chatgpt.com)       | 设备认证状态机                         |
+| [`broker.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/broker.go?utm_source=chatgpt.com)         | 拦截 Broker 消息并分发给 Raw Device     |
+| [`extension.go`](https://github.com/youyunyouyu/centrifugo/blob/dev/internal/rawdevice/extension.go?utm_source=chatgpt.com)   | 注册 Raw Device HTTP 路由           |
+
+有几个关键发现：
+
+**1. Raw Handler 不验证 JWT**
+
+`handler.ServeHTTP()` 中没有调用：
+
+- `VerifyConnectToken()`
+- `VerifySubscribeToken()`
+- `OnConnecting()`
+
+也没有解析连接 Token。
+
+**2. 设备认证发生在 WebSocket 建立之后**
+
+设备第一条 JSON 消息被当作登录请求，发布到 `$device:auth`，由 PHP 验证账号密码或设备凭证。
+
+**3. Raw Handler 的 Subscribe 是服务端内部操作**
+
+例如：
+
+```
+c.subscriber.Subscribe(cmdChannel)
+```
+
+这是 Centrifugo 内部 Broker 的订阅操作，不是设备向 Centrifugo 发送 Client Protocol 的 `subscribe` 命令。
+
+## **三、这对我们之前的 Token 设计意味着什么？**
+
+这里必须区分两个角色：
+
+**角色 A：售货机设备**
+
+Raw Device Handler
+
+- 不使用 Centrifugo Connect Token。
+- 不使用 Centrifugo Subscribe Token。
+- 使用原有设备 JSON 登录协议。
+- PHP 验证设备身份。
+- Raw Handler 根据认证结果建立内部命令频道订阅。
+
+**角色 B：dms-server-queue Consumer**
+
+Centrifugo 原生客户端
+
+- 使用 Centrifugo Client Protocol。
+- 使用连接 Token 认证 Consumer 身份。
+- 需要订阅 `$device:events`。
+- 目前项目设计文档规定使用独立订阅 Token。
