@@ -302,6 +302,11 @@ func documentStruct(cfg interface{}, parentKey string, level int) []FieldDoc {
 			}
 			continue
 		}
+		// Unexported fields hold state derived from the options (for example the
+		// namespace lookup map); they are not options and cannot be set.
+		if !field.IsExported() {
+			continue
+		}
 		if field.Tag.Get("expose") == "-" {
 			continue
 		}
