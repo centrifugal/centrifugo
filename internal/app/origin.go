@@ -14,7 +14,28 @@ var warnAllowedOriginsOnce sync.Once
 
 // getCheckOrigin returns the origin check of connection endpoints. An error
 // is logged before it is returned.
+//
+// A request the browser marks as same-origin with Sec-Fetch-Site is always
+// allowed: the browser sets that header and page scripts cannot change it, so
+// it cannot come from a page of another origin. This lets a page served from
+// the same origin as Centrifugo connect without listing that origin in
+// allowed_origins, even with a POST, for which browsers send Origin too.
 func getCheckOrigin(cfg config.Config) (func(r *http.Request) bool, error) {
+	check, err := getAllowedOriginsCheck(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return func(r *http.Request) bool {
+		if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+			return true
+		}
+		return check(r)
+	}, nil
+}
+
+// getAllowedOriginsCheck returns the check of the request Origin against
+// client.allowed_origins.
+func getAllowedOriginsCheck(cfg config.Config) (func(r *http.Request) bool, error) {
 	allowedOrigins := cfg.Client.AllowedOrigins
 	if len(allowedOrigins) == 0 {
 		return func(r *http.Request) bool {

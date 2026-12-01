@@ -107,3 +107,73 @@ func TestConnectionEndpointsAllowAnyOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionEndpointsAllowSameOriginRequests(t *testing.T) {
+	// No allowed_origins: only requests without Origin, or marked same-origin
+	// by the browser, are accepted.
+	a, err := newTestApp(t, strings.Replace(originTestConfig, `, "allowed_origins": ["https://app.example.com"]`, ``, 1))
+	require.NoError(t, err)
+	var flags HandlerFlag
+	for _, e := range connectionEndpoints {
+		flags |= e.flag
+	}
+	mux, _, err := a.Mux(flags, nil, nil)
+	require.NoError(t, err)
+
+	for _, e := range connectionEndpoints {
+		t.Run(e.path, func(t *testing.T) {
+			do := func(header map[string]string) int {
+				req := httptest.NewRequest(e.probeMethod, e.path, nil)
+				for k, v := range header {
+					req.Header.Set(k, v)
+				}
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				return rec.Code
+			}
+			// A same-origin POST from a page served by Centrifugo's own origin.
+			require.NotEqual(t, http.StatusForbidden, do(map[string]string{
+				"Origin": "https://centrifugo.example.com", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
+			}))
+			// Without Sec-Fetch-Site (an older browser) the Origin decides.
+			require.Equal(t, http.StatusForbidden, do(map[string]string{
+				"Origin": "https://centrifugo.example.com",
+			}))
+			// A sibling subdomain is same-site, not same-origin.
+			require.Equal(t, http.StatusForbidden, do(map[string]string{
+				"Origin": "https://evil.example.com", "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors",
+			}))
+		})
+	}
+}
+
+func TestWebsocketHandshakeSameOrigin(t *testing.T) {
+	a, err := newTestApp(t, strings.Replace(originTestConfig, `, "allowed_origins": ["https://app.example.com"]`, ``, 1))
+	require.NoError(t, err)
+	mux, _, err := a.Mux(HandlerWebsocket|HandlerUniWebsocket, nil, nil)
+	require.NoError(t, err)
+
+	handshake := func(path string, header map[string]string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, path := range []string{"/connection/websocket", "/connection/uni_websocket"} {
+		require.Equal(t, http.StatusForbidden, handshake(path, map[string]string{
+			"Origin": "https://centrifugo.example.com",
+		}), path)
+		// The recorder cannot be hijacked, so a handshake that passes the
+		// origin check fails later, with a status other than 403.
+		require.NotEqual(t, http.StatusForbidden, handshake(path, map[string]string{
+			"Origin": "https://centrifugo.example.com", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "websocket",
+		}), path)
+	}
+}

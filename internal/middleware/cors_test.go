@@ -60,6 +60,13 @@ func TestCORS(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 		},
 		{
+			name:       "allowed_origin_preflight",
+			method:     http.MethodOptions,
+			header:     map[string]string{"Origin": allowed, "Access-Control-Request-Headers": "content-type"},
+			wantStatus: http.StatusOK,
+			wantACAO:   allowed,
+		},
+		{
 			name:       "no_origin",
 			method:     http.MethodPost,
 			wantStatus: http.StatusOK,
