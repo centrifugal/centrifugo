@@ -92,6 +92,28 @@ func TestAppRawDeviceRouteConflict(t *testing.T) {
 	require.ErrorContains(t, startErr, "already registered")
 }
 
+func TestAppRawDeviceRejectsNonPrivateAggregateChannel(t *testing.T) {
+	const configJSON = `{
+		"client": {"token": {"hmac_secret_key": "secret"}},
+		"http_api": {"key": "api-key"},
+		"usage_stats": {"disabled": true},
+		"raw_device": {"enabled": true, "aggregate_channel": "device:events"}
+	}`
+
+	t.Setenv("CENTRIFUGO_HTTP_SERVER_PORT", "0")
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(configPath, []byte(configJSON), 0600))
+	opts := app.Options{Extensions: []app.Extension{New()}}
+	// Extension setup runs while the App is built, so an invalid aggregate
+	// channel must fail startup here instead of accepting the config.
+	a, err := app.New(app.Centrifugo(opts), configPath, opts)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "private_prefix")
+	if a != nil {
+		t.Cleanup(a.Close)
+	}
+}
+
 func TestAppRawDeviceEnabled(t *testing.T) {
 	a := startTestApp(t, appConfigRawEnabled)
 	addr := appHTTPAddr(t, a)

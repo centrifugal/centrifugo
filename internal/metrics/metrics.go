@@ -109,6 +109,7 @@ type Registry struct {
 	rawDeviceDroppedTotal            *prometheus.CounterVec
 	rawDeviceSlowConsumerClosedTotal prometheus.Counter
 	rawDeviceCommandSubscriptions    prometheus.Gauge
+	rawDeviceAggregatePublishTotal   *prometheus.CounterVec
 
 	// PostgreSQL-specific broker metrics. Cleanup is Postgres-specific here (only
 	// the PG stream broker prunes rows, with PG table names in the "pass" label),
@@ -165,6 +166,7 @@ func Init(cfg Config) error {
 	RawDeviceDroppedTotal = reg.rawDeviceDroppedTotal
 	RawDeviceSlowConsumerClosedTotal = reg.rawDeviceSlowConsumerClosedTotal
 	RawDeviceCommandSubscriptions = reg.rawDeviceCommandSubscriptions
+	RawDeviceAggregatePublishTotal = reg.rawDeviceAggregatePublishTotal
 
 	BrokerPostgresCleanupRemovedTotal = reg.brokerPostgresCleanupRemovedTotal
 	BrokerPostgresOutboxCursorLagSeconds = reg.brokerPostgresOutboxCursorLagSeconds
@@ -389,6 +391,12 @@ func newRegistry(cfg Config) (*Registry, error) {
 		Help:        "Current number of active raw device command channel subscriptions.",
 		ConstLabels: constLabels,
 	})
+	m.rawDeviceAggregatePublishTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   metricsNamespace,
+		Name:        "raw_device_aggregate_publish_total",
+		Help:        "Total raw device aggregate channel publish results by result.",
+		ConstLabels: constLabels,
+	}, []string{"result"})
 
 	// Postgres-specific broker metrics carry a postgres_ name prefix. Cleanup is
 	// Postgres-specific here: only the PG stream broker prunes rows (the "pass"
@@ -461,6 +469,7 @@ func newRegistry(cfg Config) (*Registry, error) {
 		m.rawDeviceDroppedTotal,
 		m.rawDeviceSlowConsumerClosedTotal,
 		m.rawDeviceCommandSubscriptions,
+		m.rawDeviceAggregatePublishTotal,
 		m.brokerPostgresCleanupRemovedTotal,
 		m.brokerPostgresOutboxCursorLagSeconds,
 		m.mapBrokerPostgresOutboxCursorLagSeconds,

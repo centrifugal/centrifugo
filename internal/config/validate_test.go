@@ -31,6 +31,7 @@ func TestValidateRawDevice(t *testing.T) {
 		require.Equal(t, "$device:", c.RawDevice.EventChannelPrefix)
 		require.Equal(t, ":cmd", c.RawDevice.CommandChannelSuffix)
 		require.Equal(t, "$connection:", c.RawDevice.ConnectionResponsePrefix)
+		require.Equal(t, "$device:events", c.RawDevice.AggregateChannel)
 		require.Empty(t, c.RawDevice.AllowedOrigins)
 		require.NoError(t, c.Validate())
 	})
@@ -68,6 +69,9 @@ func TestValidateRawDevice(t *testing.T) {
 		{name: "event prefix with space", mutate: func(rd *configtypes.RawDevice) { rd.EventChannelPrefix = "$device: " }},
 		{name: "empty command suffix", mutate: func(rd *configtypes.RawDevice) { rd.CommandChannelSuffix = "" }},
 		{name: "empty response prefix", mutate: func(rd *configtypes.RawDevice) { rd.ConnectionResponsePrefix = "" }},
+		{name: "aggregate wildcard", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:*" }},
+		{name: "aggregate with space", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:ev ents" }},
+		{name: "aggregate matches command channel", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:dev1:cmd" }},
 		{name: "negative ping interval", mutate: func(rd *configtypes.RawDevice) { rd.PingInterval = -1 }},
 		{name: "negative pong timeout", mutate: func(rd *configtypes.RawDevice) { rd.PongTimeout = -1 }},
 		{name: "ping without pong timeout", mutate: func(rd *configtypes.RawDevice) {

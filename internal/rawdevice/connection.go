@@ -163,7 +163,7 @@ func (c *connection) handleFirstMessage(data []byte) bool {
 	if !c.session.markAuthenticating() {
 		return true
 	}
-	envelope := encodeUpstream(c.id, "", websocket.TextMessage, data)
+	envelope := encodeUpstream("", c.id, "", websocket.TextMessage, data)
 	if _, err := c.publisher.Publish(c.cfg.AuthChannel, envelope); err != nil {
 		log.Warn().Err(err).Str("connection_id", c.id).Msg("error publishing raw device auth request")
 		c.mgr.counters.publishErrors.Add(1)
@@ -184,13 +184,32 @@ func (c *connection) handleAuthenticatedMessage(data []byte) bool {
 		c.close(closeReasonInvalidEnvelope)
 		return false
 	}
-	envelope := encodeUpstream(c.id, deviceID, websocket.TextMessage, data)
-	if _, err := c.publisher.Publish(c.cfg.eventChannel(deviceID), envelope); err != nil {
-		log.Warn().Err(err).Str("connection_id", c.id).Str("device_id", deviceID).Msg("error publishing raw device event")
+	eventID, err := newEventID()
+	if err != nil {
+		log.Error().Err(err).Str("connection_id", c.id).Str("device_id", deviceID).Msg("error generating raw device event id")
+		c.mgr.counters.publishErrors.Add(1)
+		return true
+	}
+	envelope := encodeUpstream(eventID, c.id, deviceID, websocket.TextMessage, data)
+	eventChannel := c.cfg.eventChannel(deviceID)
+	if _, err := c.publisher.Publish(eventChannel, envelope); err != nil {
+		log.Warn().Err(err).Str("connection_id", c.id).Str("device_id", deviceID).
+			Str("event_id", eventID).Str("channel", eventChannel).Msg("error publishing raw device event")
 		c.mgr.counters.publishErrors.Add(1)
 	} else {
 		c.mgr.counters.upstreamPublished.Add(1)
 		metricsMessage("upstream")
+	}
+	if c.cfg.AggregateChannel != "" {
+		if _, err := c.publisher.Publish(c.cfg.AggregateChannel, envelope); err != nil {
+			log.Warn().Err(err).Str("connection_id", c.id).Str("device_id", deviceID).
+				Str("event_id", eventID).Str("channel", c.cfg.AggregateChannel).Msg("error publishing raw device aggregate event")
+			c.mgr.counters.aggregatePublishErrors.Add(1)
+			metricsAggregatePublish("error")
+		} else {
+			c.mgr.counters.aggregatePublished.Add(1)
+			metricsAggregatePublish("success")
+		}
 	}
 	return true
 }

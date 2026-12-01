@@ -25,6 +25,7 @@ func validRawDeviceTypes() configtypes.RawDevice {
 		EventChannelPrefix:            "$device:",
 		CommandChannelSuffix:          ":cmd",
 		ConnectionResponsePrefix:      "$connection:",
+		AggregateChannel:              "$device:events",
 		AllowedOrigins:                []string{"https://example.com"},
 	}
 }
@@ -37,6 +38,15 @@ func TestConfigFromTypes(t *testing.T) {
 	require.Equal(t, 2*time.Second, cfg.ReadTimeout)
 	require.Equal(t, 5*time.Second, cfg.AuthTimeout)
 	require.Equal(t, "$connection:cid:response", cfg.responseChannel("cid"))
+	require.Equal(t, "$device:events", cfg.AggregateChannel)
+}
+
+func TestConfigFromTypesAllowsEmptyAggregateChannel(t *testing.T) {
+	rd := validRawDeviceTypes()
+	rd.AggregateChannel = ""
+	cfg, err := configFromTypes(rd)
+	require.NoError(t, err)
+	require.Empty(t, cfg.AggregateChannel)
 }
 
 func TestConfigFromTypesHeartbeatAndLimits(t *testing.T) {
@@ -74,6 +84,9 @@ func TestConfigFromTypesRejectsInvalid(t *testing.T) {
 		{name: "empty auth channel", mutate: func(rd *configtypes.RawDevice) { rd.AuthChannel = "" }},
 		{name: "wildcard channel", mutate: func(rd *configtypes.RawDevice) { rd.EventChannelPrefix = "$device:*" }},
 		{name: "channel with space", mutate: func(rd *configtypes.RawDevice) { rd.ConnectionResponsePrefix = "$conn ection:" }},
+		{name: "aggregate wildcard", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:*" }},
+		{name: "aggregate with space", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:ev ents" }},
+		{name: "aggregate matches command channel", mutate: func(rd *configtypes.RawDevice) { rd.AggregateChannel = "$device:dev1:cmd" }},
 		{name: "negative ping interval", mutate: func(rd *configtypes.RawDevice) { rd.PingInterval = configtypes.Duration(-time.Second) }},
 		{name: "negative pong timeout", mutate: func(rd *configtypes.RawDevice) { rd.PongTimeout = configtypes.Duration(-time.Second) }},
 		{name: "ping without pong timeout", mutate: func(rd *configtypes.RawDevice) {

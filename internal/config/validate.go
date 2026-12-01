@@ -283,7 +283,32 @@ func validateRawDevice(rd configtypes.RawDevice) error {
 			return fmt.Errorf("%s must not contain * or whitespace", ch.name)
 		}
 	}
+	if rd.AggregateChannel != "" {
+		if strings.ContainsAny(rd.AggregateChannel, "* \t\r\n") {
+			return fmt.Errorf("aggregate_channel must not contain * or whitespace")
+		}
+		if rawDeviceMatchesCommandChannel(rd, rd.AggregateChannel) {
+			return fmt.Errorf("aggregate_channel must not match the command channel naming scheme")
+		}
+	}
 	return nil
+}
+
+// rawDeviceCommandDeviceIDPattern mirrors rawdevice.deviceIDPattern. The config
+// package cannot import the rawdevice package, so the command channel check is
+// duplicated here to stay consistent with the runtime validation.
+var rawDeviceCommandDeviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// rawDeviceMatchesCommandChannel reports whether channel has the shape
+// {event_channel_prefix}{device_id}{command_channel_suffix} with a valid
+// device id.
+func rawDeviceMatchesCommandChannel(rd configtypes.RawDevice, channel string) bool {
+	if !strings.HasPrefix(channel, rd.EventChannelPrefix) || !strings.HasSuffix(channel, rd.CommandChannelSuffix) {
+		return false
+	}
+	deviceID := strings.TrimPrefix(channel, rd.EventChannelPrefix)
+	deviceID = strings.TrimSuffix(deviceID, rd.CommandChannelSuffix)
+	return rawDeviceCommandDeviceIDPattern.MatchString(deviceID)
 }
 
 var namePattern = "^[-a-zA-Z0-9_.]{2,}$"

@@ -11,7 +11,7 @@ func BenchmarkEncodeUpstreamEnvelope(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = encodeUpstream("0b4c2e9e-1e1a-4c94-9f47-8d3a2f0c1b2a", "device-1", websocket.TextMessage, payload)
+		_ = encodeUpstream("", "0b4c2e9e-1e1a-4c94-9f47-8d3a2f0c1b2a", "device-1", websocket.TextMessage, payload)
 	}
 }
 

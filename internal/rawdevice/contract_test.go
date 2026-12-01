@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/websocket"
+	"github.com/google/uuid"
 
 	"github.com/stretchr/testify/require"
 )
@@ -79,6 +80,7 @@ func TestContractAuthRequestPublishedAsFrozenEnvelope(t *testing.T) {
 	// Only the auth channel is used before authentication.
 	require.Empty(t, env.sink.publicationsOn(env.cfg.eventChannel("394")))
 	require.Empty(t, env.sink.publicationsOn(env.cfg.commandChannel("394")))
+	require.Empty(t, env.sink.publicationsOn(env.cfg.AggregateChannel))
 	require.Equal(t, int64(0), env.mgr.stats().AuthSuccess)
 }
 
@@ -164,10 +166,124 @@ func TestContractAuthenticatedEventPublishedAsFrozenEnvelope(t *testing.T) {
 	require.Equal(t, "394", eventEnvelope.DeviceID)
 	require.Equal(t, websocket.TextMessage, eventEnvelope.MessageType)
 	require.Equal(t, eventPayload, string(eventEnvelope.Payload))
+	require.NotEmpty(t, eventEnvelope.EventID)
 
-	expected := `{"connection_id":"` + connectionID + `","device_id":"394","message_type":1,"payload":` + eventPayload + `}`
+	expected := `{"event_id":"` + eventEnvelope.EventID + `","connection_id":"` + connectionID + `","device_id":"394","message_type":1,"payload":` + eventPayload + `}`
 	require.Equal(t, expected, string(eventData))
 	require.Equal(t, int64(1), env.mgr.stats().UpstreamPublished)
+}
+
+func TestContractAuthenticatedEventDualPublished(t *testing.T) {
+	env := newM2Env(t)
+	conn := env.dial(t)
+
+	connectionID := contractAuthenticate(t, env, conn,
+		`{"action":"PClient/Auth/login","param":{"account":"device-394"}}`,
+		"394", `{"success":true}`)
+
+	// An authenticated business message is published to both the per-device
+	// event channel and the aggregate channel with the exact same bytes.
+	eventPayload := `{"event":"sale" , "amount": 12.50, "note":"中文 note 😀", "esc":"\u4e2d\n\"q\""}`
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(eventPayload)))
+
+	eventData := env.sink.waitForChannelCount(t, env.cfg.eventChannel("394"), 1, 2*time.Second)
+	aggregateData := env.sink.waitForChannelCount(t, env.cfg.AggregateChannel, 1, 2*time.Second)
+
+	require.Equal(t, "$device:events", env.cfg.AggregateChannel)
+	require.Equal(t, string(eventData), string(aggregateData))
+
+	eventEnvelope, err := decodeEnvelope(eventData)
+	require.NoError(t, err)
+	require.NotEmpty(t, eventEnvelope.EventID)
+	eventID, err := uuid.Parse(eventEnvelope.EventID)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Version(7), eventID.Version())
+	require.Equal(t, connectionID, eventEnvelope.ConnectionID)
+	require.Equal(t, "394", eventEnvelope.DeviceID)
+	require.Equal(t, websocket.TextMessage, eventEnvelope.MessageType)
+	require.Equal(t, eventPayload, string(eventEnvelope.Payload))
+
+	require.Equal(t, int64(1), env.mgr.stats().UpstreamPublished)
+	require.Equal(t, int64(1), env.mgr.stats().AggregatePublished)
+}
+
+func TestContractAggregateOnlyForAuthenticatedEvents(t *testing.T) {
+	env := newM2Env(t)
+	conn := env.dial(t)
+
+	connectionID := contractRequestAuth(t, env, conn,
+		`{"action":"PClient/Auth/login","param":{"account":"device-394"}}`)
+	// The auth request itself never reaches the aggregate channel.
+	require.Empty(t, env.sink.publicationsOn(env.cfg.AggregateChannel))
+
+	// A business message sent while the login is in flight is dropped and must
+	// not enter the aggregate channel either.
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"early":true}`)))
+	waitUntil(t, time.Second, func() bool {
+		return env.mgr.stats().DroppedMessages == 1
+	}, "expected message during authentication to be dropped")
+	require.Empty(t, env.sink.publicationsOn(env.cfg.AggregateChannel))
+
+	// Completing the login does not aggregate anything on its own.
+	responsePayload := `{"success":true}`
+	response := `{"connection_id":"` + connectionID + `","success":true,"device_id":"394","message_type":1,"payload":` + responsePayload + `}`
+	_, err := env.node.Publish(env.cfg.responseChannel(connectionID), []byte(response))
+	require.NoError(t, err)
+	env.readMessage(t, conn, []byte(responsePayload))
+	require.Equal(t, int64(1), env.mgr.stats().AuthSuccess)
+	require.Empty(t, env.sink.publicationsOn(env.cfg.AggregateChannel))
+
+	// Only a business message from the now trusted device is aggregated.
+	eventPayload := `{"event":"sale", "note":"中文 😀"}`
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(eventPayload)))
+	aggregateData := env.sink.waitForChannelCount(t, env.cfg.AggregateChannel, 1, 2*time.Second)
+	aggregateEnvelope, err := decodeEnvelope(aggregateData)
+	require.NoError(t, err)
+	require.Equal(t, "394", aggregateEnvelope.DeviceID)
+	require.Equal(t, eventPayload, string(aggregateEnvelope.Payload))
+	require.Len(t, env.sink.publicationsOn(env.cfg.AggregateChannel), 1)
+}
+
+func TestContractEventIDsUnique(t *testing.T) {
+	env := newM2Env(t)
+	conn := env.dial(t)
+
+	contractAuthenticate(t, env, conn,
+		`{"action":"PClient/Auth/login","param":{"account":"device-394"}}`,
+		"394", `{"success":true}`)
+
+	// Two distinct business messages must get distinct server generated
+	// event ids and are dual published with identical bytes.
+	firstPayload := `{"event":"sale", "n": 1}`
+	secondPayload := `{"event":"sale", "n": 2}`
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(firstPayload)))
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(secondPayload)))
+
+	eventData1 := env.sink.waitForChannelCount(t, env.cfg.eventChannel("394"), 1, 2*time.Second)
+	eventData2 := env.sink.waitForChannelCount(t, env.cfg.eventChannel("394"), 2, 2*time.Second)
+	aggregateData1 := env.sink.waitForChannelCount(t, env.cfg.AggregateChannel, 1, 2*time.Second)
+	aggregateData2 := env.sink.waitForChannelCount(t, env.cfg.AggregateChannel, 2, 2*time.Second)
+
+	eventEnvelope1, err := decodeEnvelope(eventData1)
+	require.NoError(t, err)
+	eventEnvelope2, err := decodeEnvelope(eventData2)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, eventEnvelope1.EventID)
+	require.NotEmpty(t, eventEnvelope2.EventID)
+	require.NotEqual(t, eventEnvelope1.EventID, eventEnvelope2.EventID)
+	eventID1, err := uuid.Parse(eventEnvelope1.EventID)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Version(7), eventID1.Version())
+	eventID2, err := uuid.Parse(eventEnvelope2.EventID)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Version(7), eventID2.Version())
+
+	require.Equal(t, string(eventData1), string(aggregateData1))
+	require.Equal(t, string(eventData2), string(aggregateData2))
+	require.Equal(t, firstPayload, string(eventEnvelope1.Payload))
+	require.Equal(t, secondPayload, string(eventEnvelope2.Payload))
+	require.Equal(t, int64(2), env.mgr.stats().AggregatePublished)
 }
 
 func TestContractAuthResponseMissingSuccessIsDropped(t *testing.T) {

@@ -1,11 +1,13 @@
 package rawdevice
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/centrifugal/centrifugo/v6/internal/websocket"
+	"github.com/google/uuid"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +25,7 @@ func testConfig() Config {
 		EventChannelPrefix:       "$device:",
 		CommandChannelSuffix:     ":cmd",
 		ConnectionResponsePrefix: "$connection:",
+		AggregateChannel:         "$device:events",
 	}
 }
 
@@ -32,13 +35,17 @@ type publishedMessage struct {
 }
 
 type fakePublisher struct {
-	messages []publishedMessage
-	err      error
+	messages   []publishedMessage
+	err        error
+	errChannel string
 }
 
 func (f *fakePublisher) Publish(channel string, data []byte, _ ...centrifuge.PublishOption) (centrifuge.PublishResult, error) {
 	f.messages = append(f.messages, publishedMessage{channel: channel, data: append([]byte(nil), data...)})
-	return centrifuge.PublishResult{}, f.err
+	if f.errChannel == "" || channel == f.errChannel {
+		return centrifuge.PublishResult{}, f.err
+	}
+	return centrifuge.PublishResult{}, nil
 }
 
 func newFakeConnection(cfg Config, pub publisher) *connection {
@@ -77,6 +84,83 @@ func TestHandleFramePublishesFirstMessageOnly(t *testing.T) {
 	// The authenticated state machine is M2; in M1 further messages are dropped.
 	require.True(t, c.handleFrame(1, []byte(`{"another":true}`)))
 	require.Len(t, pub.messages, 1)
+}
+
+func TestHandleAuthenticatedMessageDualPublish(t *testing.T) {
+	cfg := testConfig()
+	pub := &fakePublisher{}
+	c := newFakeConnection(cfg, pub)
+	require.True(t, c.session.markAuthenticating())
+	require.True(t, c.session.completeAuth("cid", "dev1"))
+
+	payload := []byte(`{"event":"sale"}`)
+	require.True(t, c.handleAuthenticatedMessage(payload))
+
+	require.Len(t, pub.messages, 2)
+	require.Equal(t, cfg.eventChannel("dev1"), pub.messages[0].channel)
+	require.Equal(t, cfg.AggregateChannel, pub.messages[1].channel)
+	require.Equal(t, pub.messages[0].data, pub.messages[1].data)
+
+	env, err := decodeEnvelope(pub.messages[0].data)
+	require.NoError(t, err)
+	require.NotEmpty(t, env.EventID)
+	id, err := uuid.Parse(env.EventID)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Version(7), id.Version())
+	require.Equal(t, "dev1", env.DeviceID)
+	require.Equal(t, string(payload), string(env.Payload))
+
+	stats := c.mgr.stats()
+	require.Equal(t, int64(1), stats.UpstreamPublished)
+	require.Equal(t, int64(1), stats.AggregatePublished)
+}
+
+func TestHandleAuthenticatedMessageAggregateDisabled(t *testing.T) {
+	cfg := testConfig()
+	cfg.AggregateChannel = ""
+	pub := &fakePublisher{}
+	c := newFakeConnection(cfg, pub)
+	require.True(t, c.session.markAuthenticating())
+	require.True(t, c.session.completeAuth("cid", "dev1"))
+
+	require.True(t, c.handleAuthenticatedMessage([]byte(`{"event":"sale"}`)))
+
+	require.Len(t, pub.messages, 1)
+	require.Equal(t, cfg.eventChannel("dev1"), pub.messages[0].channel)
+	require.Equal(t, int64(1), c.mgr.stats().UpstreamPublished)
+	require.Equal(t, int64(0), c.mgr.stats().AggregatePublished)
+}
+
+func TestHandleAuthenticatedMessageAggregatePublishFailure(t *testing.T) {
+	cfg := testConfig()
+	pub := &fakePublisher{err: errors.New("boom"), errChannel: cfg.AggregateChannel}
+	c := newFakeConnection(cfg, pub)
+	require.True(t, c.session.markAuthenticating())
+	require.True(t, c.session.completeAuth("cid", "dev1"))
+
+	require.True(t, c.handleAuthenticatedMessage([]byte(`{"event":"sale"}`)))
+
+	require.Len(t, pub.messages, 2)
+	stats := c.mgr.stats()
+	require.Equal(t, int64(1), stats.UpstreamPublished)
+	require.Equal(t, int64(0), stats.AggregatePublished)
+	require.Equal(t, int64(1), stats.AggregatePublishErrors)
+}
+
+func TestHandleAuthenticatedMessageEventPublishFailureStillAggregates(t *testing.T) {
+	cfg := testConfig()
+	pub := &fakePublisher{err: errors.New("boom"), errChannel: cfg.eventChannel("dev1")}
+	c := newFakeConnection(cfg, pub)
+	require.True(t, c.session.markAuthenticating())
+	require.True(t, c.session.completeAuth("cid", "dev1"))
+
+	require.True(t, c.handleAuthenticatedMessage([]byte(`{"event":"sale"}`)))
+
+	require.Len(t, pub.messages, 2)
+	stats := c.mgr.stats()
+	require.Equal(t, int64(0), stats.UpstreamPublished)
+	require.Equal(t, int64(1), stats.PublishErrors)
+	require.Equal(t, int64(1), stats.AggregatePublished)
 }
 
 func TestHandleFrameRejectsBinary(t *testing.T) {

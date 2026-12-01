@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/centrifugal/centrifugo/v6/internal/app"
 	"github.com/centrifugal/centrifugo/v6/internal/config"
@@ -48,6 +49,9 @@ func (e *Extension) Setup(c *app.Components) error {
 	}
 	runtimeCfg, err := configFromTypes(cfg.RawDevice)
 	if err != nil {
+		return err
+	}
+	if err := validateAggregateChannel(runtimeCfg, cfg); err != nil {
 		return err
 	}
 	if err := validateReservedNamespaces(cfg); err != nil {
@@ -94,6 +98,28 @@ func (e *Extension) ExtendMux(m *app.MuxContext) error {
 		Chain:   app.ChainNone,
 		Handler: e.handler,
 	})
+	return nil
+}
+
+// validateAggregateChannel ensures the aggregation channel can only be
+// subscribed by authorized clients through the private channel mechanism and
+// does not collide with internal raw device channels.
+func validateAggregateChannel(rd Config, cfg config.Config) error {
+	if rd.AggregateChannel == "" {
+		return nil
+	}
+	if cfg.Channel.PrivatePrefix == "" {
+		return fmt.Errorf("raw_device.aggregate_channel %q requires channel.private_prefix so only authorized subscribers can subscribe", rd.AggregateChannel)
+	}
+	if !strings.HasPrefix(rd.AggregateChannel, cfg.Channel.PrivatePrefix) {
+		return fmt.Errorf("raw_device.aggregate_channel %q must start with channel.private_prefix %q", rd.AggregateChannel, cfg.Channel.PrivatePrefix)
+	}
+	if rd.AggregateChannel == rd.AuthChannel {
+		return fmt.Errorf("raw_device.aggregate_channel must not be the same as auth_channel")
+	}
+	if _, ok := rd.commandChannelDevice(rd.AggregateChannel); ok {
+		return fmt.Errorf("raw_device.aggregate_channel must not match the command channel naming scheme")
+	}
 	return nil
 }
 

@@ -514,6 +514,7 @@ $device:394:event
 
 ```
 {
+  "event_id": "0193xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "connection_id": "7fxxxxxxxx-xxxx",
   "device_id": "394",
   "message_type": 1,
@@ -524,6 +525,12 @@ $device:394:event
   }
 }
 ```
+
+其中 `event_id` 由服务端生成，是 UUIDv7，用于唯一标识这条已认证业务消息。
+
+- 每条已认证业务消息都会生成唯一 `event_id`，不读取设备 `payload` 中的任何 ID。
+- 设备专属频道消息只是**新增** `event_id` 字段，`connection_id`/`device_id`/`message_type`/`payload` 的语义与原始 `payload` 字节均保持不变；消费方应按 JSON 解析，不能依赖字段顺序。
+- 认证请求、认证响应、下行命令 Envelope 不包含 `event_id`。
 
 ### **一个非常值得注意的实现细节：原始 JSON 不会被重新序列化**
 
@@ -738,7 +745,10 @@ c.ws.WriteMessage(
 | `$device:auth`              | 设备 → PHP | 设备认证请求   |
 | `$device:{id}:event`        | 设备 → PHP | 设备业务事件   |
 | `$device:{id}:cmd`          | PHP → 设备 | 服务端下发命令  |
+| `$device:events`            | 设备 → 下游 Consumer | 所有已认证设备业务事件汇总（默认，可配置） |
 | `$connection:{id}:response` | PHP → 设备 | 认证结果专属响应 |
+
+该汇总频道由 `raw_device.aggregate_channel` 配置，默认 `$device:events`。
 
 注意：最后一项虽然是 PHP → 设备的逻辑方向，但实际是 PHP 发布到 Centrifugo，由对应设备连接的 Raw Handler 接收。
 
@@ -773,6 +783,24 @@ PHP 发布命令
 $device::cmd
 
 设备收到原始 JSON
+
+### **设备事件汇总频道与双发布（新增）**
+
+配置示例：
+
+```json
+"raw_device": {
+  "enabled": true,
+  "aggregate_channel": "$device:events"
+}
+```
+
+- `aggregate_channel` 为空字符串即关闭汇总发布，可用于快速回滚；关闭后只发布 `$device:{device_id}:event`。
+- 双发布流程：`handleAuthenticatedMessage` 只编码一次 Envelope，先发布设备专属频道，再发布汇总频道，两个频道消息字节完全一致（包括 `event_id`）。
+- 可靠性边界：两次发布相互独立，允许部分成功；失败分别记录日志（包含 `connection_id`、`device_id`、`event_id`、`channel`，不打印完整 payload）与指标 `raw_device_aggregate_publish_total{result}`；不实现事务性发布、自动重试或补偿；普通 PUB/SUB 可能丢消息，不能宣称零丢失。
+- 订阅权限：汇总频道必须位于 `channel.private_prefix`（默认 `$`）下，启动时校验；非法（公开频道、私有前缀为空、与 `auth_channel` 相同、匹配 `{EventChannelPrefix}{device_id}{CommandChannelSuffix}`）将启动失败。
+- Queue Consumer 接入：使用独立的 Centrifugo 客户端身份与订阅 Token；连接 Token 的 `sub` 为 Consumer 身份，订阅 Token 的 channel 声明为 `$device:events` 且 user 必须与连接 Token 的 `sub` 一致；namespace `device`（私有前缀剥离后的前缀）必须已在 `channel.namespaces` 中配置。普通设备不走 Centrifugo Client Protocol，无法订阅该频道。
+- 部署建议：第一阶段建议只运行一个 Consumer 实例，避免同一条 `event_id` 被多个实例重复处理；关键业务需在后续阶段评估 Redis Streams/Outbox 等持久化桥接。
 
 ## **八、一个关键技术问题：为什么需要 Broker Decorator？**
 
@@ -1051,6 +1079,7 @@ connection.cleanup()
 4. Redis Broker 负责跨节点消息分发。
 5. Broker Decorator 将原始设备连接接入 Centrifugo 的频道体系。
 6. 内部 Envelope 将设备业务数据与连接元数据隔离。
+7. 已认证设备事件同时发布到设备专属频道与汇总频道，并通过服务端 event_id 与私有订阅 Token 保证可追踪与可授权。
 
 **下一步最值得深入研究的是&#x20;**`broker.go`**&#x20;和&#x20;**`manager.go`**&#x20;之间的关系。**
 

@@ -43,6 +43,7 @@ type Config struct {
 	EventChannelPrefix            string
 	CommandChannelSuffix          string
 	ConnectionResponsePrefix      string
+	AggregateChannel              string
 	AllowedOrigins                []string
 }
 
@@ -127,7 +128,7 @@ func configFromTypes(rd configtypes.RawDevice) (Config, error) {
 	if rd.MaxUpstreamMessagesPerSecond > 0 && messageBurst == 0 {
 		messageBurst = 1
 	}
-	return Config{
+	cfg := Config{
 		Path:                          rd.Path,
 		MaxConnections:                rd.MaxConnections,
 		MaxUnauthenticatedConnections: rd.MaxUnauthenticatedConnections,
@@ -149,8 +150,18 @@ func configFromTypes(rd configtypes.RawDevice) (Config, error) {
 		EventChannelPrefix:            rd.EventChannelPrefix,
 		CommandChannelSuffix:          rd.CommandChannelSuffix,
 		ConnectionResponsePrefix:      rd.ConnectionResponsePrefix,
+		AggregateChannel:              rd.AggregateChannel,
 		AllowedOrigins:                rd.AllowedOrigins,
-	}, nil
+	}
+	if cfg.AggregateChannel != "" {
+		if strings.ContainsAny(cfg.AggregateChannel, "* \t\r\n") {
+			return Config{}, fmt.Errorf("aggregate_channel must not contain * or whitespace")
+		}
+		if _, ok := cfg.commandChannelDevice(cfg.AggregateChannel); ok {
+			return Config{}, fmt.Errorf("aggregate_channel must not match the command channel naming scheme")
+		}
+	}
+	return cfg, nil
 }
 
 // responseChannel is the per-connection channel receiving authentication and

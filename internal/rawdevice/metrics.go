@@ -55,3 +55,9 @@ func metricsCommandSubscriptionClosed() {
 		metrics.RawDeviceCommandSubscriptions.Dec()
 	}
 }
+
+func metricsAggregatePublish(result string) {
+	if metrics.RawDeviceAggregatePublishTotal != nil {
+		metrics.RawDeviceAggregatePublishTotal.WithLabelValues(result).Inc()
+	}
+}

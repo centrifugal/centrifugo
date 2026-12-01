@@ -62,6 +62,7 @@ var (
 	RawDeviceDroppedTotal               *prometheus.CounterVec
 	RawDeviceSlowConsumerClosedTotal    prometheus.Counter
 	RawDeviceCommandSubscriptions       prometheus.Gauge
+	RawDeviceAggregatePublishTotal      *prometheus.CounterVec
 )
 
 // Postgres broker metrics exported for use by pgmapbroker and pgstreambroker.

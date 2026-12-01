@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+
+	"github.com/google/uuid"
 )
 
 // Envelope is the JSON message exchanged between the raw device endpoint and
 // the auth backend over broker channels.
 type Envelope struct {
+	EventID      string          `json:"event_id,omitempty"`
 	ConnectionID string          `json:"connection_id"`
 	DeviceID     string          `json:"device_id,omitempty"`
 	MessageType  int             `json:"message_type"`
@@ -16,12 +19,28 @@ type Envelope struct {
 	Success      *bool           `json:"success,omitempty"`
 }
 
+// newEventID generates the server side event id for an authenticated upstream
+// message. Device supplied identifiers are never trusted.
+func newEventID() (string, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
+}
+
 // encodeUpstream builds the Envelope JSON without re-encoding the payload.
 // encoding/json would compact json.RawMessage and escape HTML characters, so
 // the payload bytes must be appended manually to be delivered as they are.
-func encodeUpstream(connectionID, deviceID string, messageType int, payload []byte) []byte {
-	buf := make([]byte, 0, len(payload)+len(connectionID)+64)
-	buf = append(buf, `{"connection_id":`...)
+func encodeUpstream(eventID, connectionID, deviceID string, messageType int, payload []byte) []byte {
+	buf := make([]byte, 0, len(payload)+len(connectionID)+len(eventID)+64)
+	buf = append(buf, '{')
+	if eventID != "" {
+		buf = append(buf, `"event_id":`...)
+		buf = appendJSONString(buf, eventID)
+		buf = append(buf, ',')
+	}
+	buf = append(buf, `"connection_id":`...)
 	buf = appendJSONString(buf, connectionID)
 	if deviceID != "" {
 		buf = append(buf, `,"device_id":`...)
