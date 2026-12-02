@@ -7,7 +7,7 @@ import (
 
 // RateLimit configures client command rate limits.
 type RateLimit struct {
-	Action        string                 `mapstructure:"action" json:"action" envconfig:"action" yaml:"action" toml:"action" doc:"What a command refused by a command rate limit gets, unless the limit sets its own <<action>>: <<reject>> (default) answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Rejecting suits quotas a client is expected to hit and handle; disconnecting suits protection, where answering every command over the limit still costs reading and replying to it."`
+	Action        string                 `mapstructure:"action" default:"reject" json:"action" envconfig:"action" yaml:"action" toml:"action" doc:"What a command refused by a command rate limit gets, unless the limit sets its own <<action>>: <<reject>> (default) answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Rejecting suits quotas a client is expected to hit and handle; disconnecting suits protection, where answering every command over the limit still costs reading and replying to it."`
 	ClientCommand ClientCommandRateLimit `mapstructure:"client_command" json:"client_command" envconfig:"client_command" yaml:"client_command" toml:"client_command" doc:"Per-connection in-memory rate limits for client commands."`
 }
 

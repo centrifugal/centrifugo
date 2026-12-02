@@ -101,7 +101,7 @@ func (l *Limiter) OnCommandRead(c *centrifuge.Client, e centrifuge.CommandReadEv
 	if cmd == nil || cmd.Connect != nil || cmd.Send != nil {
 		return nil
 	}
-	if l.allow(c, monoNow()) {
+	if l.allow(c) {
 		return nil
 	}
 	if l.disconnect {
@@ -113,8 +113,12 @@ func (l *Limiter) OnCommandRead(c *centrifuge.Client, e centrifuge.CommandReadEv
 	return centrifuge.ErrorTooManyRequests
 }
 
-func (l *Limiter) allow(c *centrifuge.Client, now int64) bool {
+// allow takes from the connection's buckets. The time is read once its
+// storage is locked: commands of one connection read concurrently (over the
+// emulation transport) are then decided in the order of their times.
+func (l *Limiter) allow(c *centrifuge.Client) bool {
 	storage, release := c.AcquireStorage()
+	now := monoNow()
 	s, ok := storage[storageKey].(*state)
 	if !ok {
 		s = &state{tats: make([]int64, len(l.buckets))}
