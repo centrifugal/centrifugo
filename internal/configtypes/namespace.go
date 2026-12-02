@@ -88,8 +88,8 @@ type ChannelOptions struct {
 
 	// HistoryMetaTTL is a time to live for history stream meta information. Must be
 	// much larger than HistoryTTL in common scenario. If zero, then we use global value
-	// set over default_history_meta_ttl on configuration top level.
-	HistoryMetaTTL Duration `mapstructure:"history_meta_ttl" json:"history_meta_ttl" envconfig:"history_meta_ttl" yaml:"history_meta_ttl" toml:"history_meta_ttl" doc:"How long history stream meta information (offset, epoch) is retained. Should be much larger than history_ttl. If zero, the global default_history_meta_ttl is used."`
+	// set over channel.history_meta_ttl.
+	HistoryMetaTTL Duration `mapstructure:"history_meta_ttl" json:"history_meta_ttl" envconfig:"history_meta_ttl" yaml:"history_meta_ttl" toml:"history_meta_ttl" doc:"How long history stream meta information (offset, epoch) is retained. Should be much larger than history_ttl. If zero, the global channel.history_meta_ttl is used."`
 
 	// HistoryMetaTTLInitial is how long the history stream meta of a channel lives
 	// until its first publication. If zero, the global channel.history_meta_ttl_initial
