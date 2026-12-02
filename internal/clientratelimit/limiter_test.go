@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"sync"
 	"testing"
 	"time"
@@ -307,4 +308,51 @@ func TestSendThroughDispatch(t *testing.T) {
 	require.Eventually(t, func() bool { return transport.closedWith() != nil }, time.Second, 10*time.Millisecond)
 	require.Equal(t, centrifuge.DisconnectNotAvailable.Code, transport.closedWith().Code)
 	require.Empty(t, transport.errorCodes(t))
+}
+
+// refBucket is a token bucket counting its level in nanoseconds of refill:
+// capacity tokens of emission each, starting full.
+type refBucket struct {
+	emission, capacity, level, last int64
+}
+
+func (b *refBucket) refill(now int64) {
+	b.level = min(b.capacity, b.level+(now-b.last))
+	b.last = now
+}
+
+// The timestamps make exactly the decisions of token buckets which start full,
+// taking from all of them or from none, over random rates and arrival times.
+func TestTakeMatchesTokenBuckets(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for round := 0; round < 200; round++ {
+		var cfgBuckets []configtypes.Bucket
+		for n := 1 + rnd.IntN(3); n > 0; n-- {
+			interval := time.Duration(1+rnd.IntN(3600)) * time.Second
+			cfgBuckets = append(cfgBuckets, perInterval(1+rnd.Int64N(1000), interval))
+		}
+		l := New(rateLimit("", cfgBuckets...))
+		s := &state{tats: make([]int64, len(l.buckets))}
+		now := int64(time.Hour)
+		ref := make([]refBucket, len(l.buckets))
+		for i, b := range l.buckets {
+			ref[i] = refBucket{emission: b.emission, capacity: b.tolerance, level: b.tolerance, last: now}
+		}
+		for step := 0; step < 2000; step++ {
+			now += rnd.Int64N(int64(2 * time.Second))
+			allowed := true
+			for i := range ref {
+				ref[i].refill(now)
+				if ref[i].level < ref[i].emission {
+					allowed = false
+				}
+			}
+			if allowed {
+				for i := range ref {
+					ref[i].level -= ref[i].emission
+				}
+			}
+			require.Equal(t, allowed, s.take(l.buckets, now), "round %d step %d", round, step)
+		}
+	}
 }
