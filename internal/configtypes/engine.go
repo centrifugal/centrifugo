@@ -267,8 +267,8 @@ type PostgresController struct {
 	TablePrefix string `mapstructure:"table_prefix" json:"table_prefix" envconfig:"table_prefix" default:"cf" yaml:"table_prefix" toml:"table_prefix" expose:"full" doc:"Namespace prefix for all tables created by this controller. Default <<cf>> (produces names like cf_controller_messages)."`
 	// PollInterval is how often to poll for new control messages when idle. Default: "50ms".
 	PollInterval Duration `mapstructure:"poll_interval" json:"poll_interval" envconfig:"poll_interval" default:"50ms" yaml:"poll_interval" toml:"poll_interval" doc:"How often to poll for new control messages when idle. Default <<50ms>>."`
-	// UseNotify enables LISTEN/NOTIFY for low-latency wakeup. Default: true.
-	UseNotify bool `mapstructure:"use_notify" json:"use_notify" envconfig:"use_notify" yaml:"use_notify" toml:"use_notify" doc:"Use PostgreSQL LISTEN/NOTIFY for low-latency wakeup instead of polling only. Default <<true>>."`
+	// UseNotify enables LISTEN/NOTIFY for low-latency wakeup. Default: false.
+	UseNotify bool `mapstructure:"use_notify" json:"use_notify" envconfig:"use_notify" yaml:"use_notify" toml:"use_notify" doc:"Use PostgreSQL LISTEN/NOTIFY for low-latency wakeup instead of polling only. Default <<false>>."`
 	// NotifyDSN is an optional separate DSN for the LISTEN connection.
 	// Required when DSN points at PGBouncer (transaction pooling mode is
 	// incompatible with LISTEN/NOTIFY). Must be a direct PostgreSQL URL.
