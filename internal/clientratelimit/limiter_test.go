@@ -125,6 +125,12 @@ func TestOnCommandReadReject(t *testing.T) {
 
 	other := newClient(t, node)
 	require.NoError(t, l.OnCommandRead(other, read(publish)), "every connection has its own limit")
+
+	// Send has no ID, so it can't be answered with an error: an error reply
+	// without an ID reads to client SDKs as a server ping. Over a limit which
+	// rejects it disconnects.
+	send := &protocol.Command{Send: &protocol.SendRequest{Data: []byte(`{}`)}}
+	require.Equal(t, centrifuge.DisconnectTooManyRequests, l.OnCommandRead(c, read(send)))
 }
 
 func TestOnCommandReadDisconnect(t *testing.T) {
@@ -190,6 +196,24 @@ func (r *recordingTransport) errorCodes(t *testing.T) []uint32 {
 	return codes
 }
 
+func (r *recordingTransport) publishReplies(t *testing.T) int {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, m := range r.written {
+		scanner := bufio.NewScanner(bytes.NewReader(m))
+		for scanner.Scan() {
+			var reply protocol.Reply
+			require.NoError(t, json.Unmarshal(scanner.Bytes(), &reply))
+			if reply.Publish != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func (r *recordingTransport) closedWith() *centrifuge.Disconnect {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -240,6 +264,8 @@ func TestThroughDispatch(t *testing.T) {
 				require.Eventually(t, func() bool { return len(transport.errorCodes(t)) == len(tt.wantCodes) }, time.Second, 10*time.Millisecond)
 			}
 			require.Equal(t, tt.wantCodes, transport.errorCodes(t), "two publishes within the limit, the third over it")
+			require.Eventually(t, func() bool { return transport.publishReplies(t) == 2 }, time.Second, 10*time.Millisecond,
+				"the two publishes within the limit are answered")
 			if tt.disconnect {
 				require.Eventually(t, func() bool { return transport.closedWith() != nil }, time.Second, 10*time.Millisecond)
 				require.Equal(t, centrifuge.DisconnectTooManyRequests.Code, transport.closedWith().Code)

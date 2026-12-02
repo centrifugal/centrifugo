@@ -40,6 +40,10 @@ func TestValidateRateLimit(t *testing.T) {
 		}, "greater than 1 hour"},
 		{"rate not set", func(c *Config) { c.Client.RateLimit.ClientCommand.Total.Buckets[0].Rate = 0 }, "bucket rate not set"},
 		{"negative rate", func(c *Config) { c.Client.RateLimit.ClientCommand.Total.Buckets[0].Rate = -1 }, "can't be negative"},
+		{"more than one per nanosecond", func(c *Config) {
+			c.Client.RateLimit.ClientCommand.Total.Buckets[0].Rate = int64(time.Second) + 1
+		}, "more than one per nanosecond"},
+		{"enabled without buckets", func(c *Config) { c.Client.RateLimit.ClientCommand.Total.Buckets = nil }, "enabled but has no buckets"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := cfg

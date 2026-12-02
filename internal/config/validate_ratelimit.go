@@ -19,6 +19,9 @@ func validateRateLimit(c configtypes.RateLimit) error {
 	if err := validateBucketContainer(c.ClientCommand.Total); err != nil {
 		return fmt.Errorf("error validating client command rate limit: error validating total bucket: %w", err)
 	}
+	if c.ClientCommand.Total.Enabled && len(c.ClientCommand.Total.Buckets) == 0 {
+		return errors.New("error validating client command rate limit: total is enabled but has no buckets")
+	}
 	return nil
 }
 
@@ -48,6 +51,9 @@ func validateBucketContainer(c configtypes.BucketContainer) error {
 		}
 		if b.Rate < 0 {
 			return errors.New("bucket rate can't be negative")
+		}
+		if b.Rate > int64(b.Interval.ToDuration()) {
+			return errors.New("bucket rate can't be more than one per nanosecond")
 		}
 	}
 	return nil

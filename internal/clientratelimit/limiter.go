@@ -87,12 +87,15 @@ func (s *state) take(buckets []bucket, now int64) bool {
 // a connection but connect against the total limit.
 //
 // A command over the limit gets ErrorTooManyRequests, or with the disconnect
-// action closes the connection with DisconnectTooManyRequests. Unsubscribe and
-// untrack are never rejected: an error reply to unsubscribe makes client SDKs
-// reconnect, and a rejected untrack leaves the server sending what the client
-// dropped. Over a limit which rejects they are completed; over one which
-// disconnects they disconnect too, as a disconnect leaves no state to get
-// wrong.
+// action closes the connection with DisconnectTooManyRequests. A command which
+// can't be answered - send, the one without an ID - disconnects either way: an
+// error reply without an ID reads to client SDKs as a server ping.
+//
+// Unsubscribe and untrack are never rejected: an error reply to unsubscribe
+// makes client SDKs reconnect, and a rejected untrack leaves the server sending
+// what the client dropped. Over a limit which rejects they are completed; over
+// one which disconnects they disconnect too, as a disconnect leaves no state to
+// get wrong.
 func (l *Limiter) OnCommandRead(c *centrifuge.Client, e centrifuge.CommandReadEvent) error {
 	cmd := e.Command
 	if cmd == nil || cmd.Connect != nil {
@@ -101,7 +104,7 @@ func (l *Limiter) OnCommandRead(c *centrifuge.Client, e centrifuge.CommandReadEv
 	if l.allow(c, monoNow()) {
 		return nil
 	}
-	if l.disconnect {
+	if l.disconnect || cmd.Id == 0 {
 		return centrifuge.DisconnectTooManyRequests
 	}
 	if neverRejected(cmd) {
