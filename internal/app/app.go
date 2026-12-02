@@ -17,6 +17,7 @@ import (
 	"github.com/centrifugal/centrifugo/v6/internal/api"
 	"github.com/centrifugal/centrifugo/v6/internal/build"
 	"github.com/centrifugal/centrifugo/v6/internal/client"
+	"github.com/centrifugal/centrifugo/v6/internal/clientratelimit"
 	"github.com/centrifugal/centrifugo/v6/internal/config"
 	"github.com/centrifugal/centrifugo/v6/internal/confighelpers"
 	"github.com/centrifugal/centrifugo/v6/internal/consuming"
@@ -549,6 +550,9 @@ func (a *App) setupHandlers() error {
 	err = a.clientHandler.Setup()
 	if err != nil {
 		return a.fatal(err, "error setting up client handler")
+	}
+	if limiter := clientratelimit.New(cfg.Client.RateLimit); limiter != nil {
+		node.OnCommandRead(limiter.OnCommandRead)
 	}
 	if cfg.RPC.Ping.Enabled {
 		log.Info().Str("method", cfg.RPC.Ping.Method).Msg("RPC ping extension enabled")

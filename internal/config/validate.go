@@ -194,6 +194,10 @@ func (c Config) Validate() error {
 		return errors.New("http_api.max_request_body_size cannot be negative")
 	}
 
+	if err := validateRateLimit(c.Client.RateLimit); err != nil {
+		return err
+	}
+
 	// Map broker validation.
 	var knownMapBrokers = []string{"memory", "redis", "postgres"}
 	if !slices.Contains(knownMapBrokers, c.MapBroker.Type) {
