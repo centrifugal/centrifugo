@@ -84,12 +84,12 @@ func (s *state) take(buckets []bucket, now int64) bool {
 }
 
 // OnCommandRead is a centrifuge.CommandReadHandler counting every command of
-// a connection but connect against the total limit.
+// a connection against the total limit, except connect and send. Centrifugo
+// does not support send: centrifuge disconnects a client sending it with
+// DisconnectNotAvailable, which tells it not to reconnect.
 //
 // A command over the limit gets ErrorTooManyRequests, or with the disconnect
-// action closes the connection with DisconnectTooManyRequests. A command which
-// can't be answered - send, the one without an ID - disconnects either way: an
-// error reply without an ID reads to client SDKs as a server ping.
+// action closes the connection with DisconnectTooManyRequests.
 //
 // Unsubscribe and untrack are never rejected: an error reply to unsubscribe
 // makes client SDKs reconnect, and a rejected untrack leaves the server sending
@@ -98,13 +98,13 @@ func (s *state) take(buckets []bucket, now int64) bool {
 // get wrong.
 func (l *Limiter) OnCommandRead(c *centrifuge.Client, e centrifuge.CommandReadEvent) error {
 	cmd := e.Command
-	if cmd == nil || cmd.Connect != nil {
+	if cmd == nil || cmd.Connect != nil || cmd.Send != nil {
 		return nil
 	}
 	if l.allow(c, monoNow()) {
 		return nil
 	}
-	if l.disconnect || cmd.Id == 0 {
+	if l.disconnect {
 		return centrifuge.DisconnectTooManyRequests
 	}
 	if neverRejected(cmd) {

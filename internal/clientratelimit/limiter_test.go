@@ -126,11 +126,11 @@ func TestOnCommandReadReject(t *testing.T) {
 	other := newClient(t, node)
 	require.NoError(t, l.OnCommandRead(other, read(publish)), "every connection has its own limit")
 
-	// Send has no ID, so it can't be answered with an error: an error reply
-	// without an ID reads to client SDKs as a server ping. Over a limit which
-	// rejects it disconnects.
+	// Send is not counted: Centrifugo does not support it, and centrifuge
+	// disconnects a client sending it whatever the limit says. Answered with an
+	// error, it would get a reply without an ID, which SDKs read as a ping.
 	send := &protocol.Command{Send: &protocol.SendRequest{Data: []byte(`{}`)}}
-	require.Equal(t, centrifuge.DisconnectTooManyRequests, l.OnCommandRead(c, read(send)))
+	require.NoError(t, l.OnCommandRead(c, read(send)))
 }
 
 func TestOnCommandReadDisconnect(t *testing.T) {
@@ -274,4 +274,37 @@ func TestThroughDispatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Send over a limit which rejects gets no error reply: centrifuge disconnects
+// the client as Centrifugo does not support send.
+func TestSendThroughDispatch(t *testing.T) {
+	node := tools.NodeWithMemoryEngineNoHandlers()
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	node.OnConnecting(func(context.Context, centrifuge.ConnectEvent) (centrifuge.ConnectReply, error) {
+		return centrifuge.ConnectReply{Credentials: &centrifuge.Credentials{UserID: "u"}}, nil
+	})
+	node.OnConnect(func(c *centrifuge.Client) {
+		c.OnPublish(func(_ centrifuge.PublishEvent, cb centrifuge.PublishCallback) {
+			cb(centrifuge.PublishReply{}, nil)
+		})
+	})
+	node.OnCommandRead(New(rateLimit(configtypes.RateLimitActionReject, perInterval(1, time.Minute))).OnCommandRead)
+
+	transport := &recordingTransport{TestTransport: tools.NewTestTransport()}
+	c, closeFn, err := centrifuge.NewClient(context.Background(), node, transport)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closeFn() })
+	frame := func(cmd *protocol.Command) {
+		data, err := protocol.NewJSONCommandEncoder().Encode(cmd)
+		require.NoError(t, err)
+		centrifuge.HandleReadFrame(c, bytes.NewReader(data), 1<<20)
+	}
+	frame(&protocol.Command{Id: 1, Connect: &protocol.ConnectRequest{}})
+	frame(&protocol.Command{Id: 2, Publish: &protocol.PublishRequest{Channel: "x", Data: []byte(`{}`)}})
+	frame(&protocol.Command{Send: &protocol.SendRequest{Data: []byte(`{}`)}})
+
+	require.Eventually(t, func() bool { return transport.closedWith() != nil }, time.Second, 10*time.Millisecond)
+	require.Equal(t, centrifuge.DisconnectNotAvailable.Code, transport.closedWith().Code)
+	require.Empty(t, transport.errorCodes(t))
 }
