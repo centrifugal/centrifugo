@@ -55,7 +55,10 @@ func getAllowedOriginsCheck(cfg config.Config) (func(r *http.Request) bool, erro
 	if allowsAnyOrigin(cfg) {
 		// Fast path for *.
 		warnAllowedOriginsOnce.Do(func() {
-			log.Warn().Msg("usage of allowed_origins * is discouraged for security reasons, consider setting exact list of origins")
+			log.Warn().Msg(`client.allowed_origins is set to "*": browser connections are accepted from any website. ` +
+				`If connections are authenticated with cookies (for example, the connect proxy forwards the Cookie header), ` +
+				`any website can connect on behalf of a logged-in user and act as them. ` +
+				`Set the exact origins of your application instead.`)
 		})
 		return func(r *http.Request) bool {
 			return true
