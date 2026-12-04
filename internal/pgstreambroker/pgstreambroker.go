@@ -265,8 +265,8 @@ type PostgresStreamBrokerConfig struct {
 	// Broker is an optional Broker (e.g. RedisBroker) for PUB/SUB fan-out.
 	// When set, outbox workers use advisory locks (one worker per shard
 	// across all nodes) and publish via the inner Broker instead of
-	// HandlePublication directly. PublishJoin/PublishLeave bypass PG
-	// entirely and go through the inner broker.
+	// HandlePublication directly. Join/leave then go through the presence
+	// manager of the inner broker's type, not through PG.
 	Broker centrifuge.Broker
 
 	// PartitionLookaheadDays controls how many future daily partitions to
