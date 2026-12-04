@@ -70,3 +70,10 @@ func (p outboxPresencePublisher) HandleJoin(ch string, info *centrifuge.ClientIn
 func (p outboxPresencePublisher) HandleLeave(ch string, info *centrifuge.ClientInfo) error {
 	return p.b.publishLeaveViaHistory(ch, info)
 }
+
+// InnerBroker returns the broker for PUB/SUB fan-out (Config.Broker), nil
+// without one. With one, join/leave go through the presence manager of its
+// type, not through the outbox.
+func (e *PostgresStreamBroker) InnerBroker() centrifuge.Broker {
+	return e.conf.Broker
+}
