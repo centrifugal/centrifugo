@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/centrifugal/centrifugo/v6/internal/client"
 	"github.com/centrifugal/centrifugo/v6/internal/config"
 	"github.com/centrifugal/centrifugo/v6/internal/natsbroker"
 	"github.com/centrifugal/centrifugo/v6/internal/pgstreambroker"
@@ -80,7 +81,7 @@ func TestCreateEnginesPresenceFollowsBroker(t *testing.T) {
 			// tests expect it.
 			node, err := centrifuge.New(centrifuge.Config{Metrics: centrifuge.MetricsConfig{RegistererGatherer: prometheus.NewRegistry()}})
 			require.NoError(t, err)
-			a := &App{node: node, container: container, lifecycle: newLifecycle()}
+			a := &App{node: node, container: container, lifecycle: newLifecycle(), proxyMap: &client.ProxyMap{}}
 			t.Cleanup(func() {
 				for _, step := range a.lifecycle.takeStopSteps() {
 					_ = step.stop(context.Background())
