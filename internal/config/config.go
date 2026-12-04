@@ -133,7 +133,8 @@ type Meta struct {
 	UnknownEnvs         []string
 	KnownEnvVars        map[string]envconfig.VarInfo
 	DeprecationWarnings []string
-	// Warnings are about values Centrifugo changed, see raiseInitialMetaTTLs.
+	// Warnings are about values Centrifugo changed (see raiseInitialMetaTTLs)
+	// or which make it misbehave (see presenceTTLWarning).
 	Warnings []string
 }
 
@@ -280,6 +281,9 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	cfg, deprecationWarnings := applyConfigMigrations(cfg)
 	meta.DeprecationWarnings = deprecationWarnings
 	cfg, meta.Warnings = raiseInitialMetaTTLs(cfg)
+	if w := presenceTTLWarning(cfg); w != "" {
+		meta.Warnings = append(meta.Warnings, w)
+	}
 
 	return cfg, meta, nil
 }

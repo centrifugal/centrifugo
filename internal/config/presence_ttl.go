@@ -1,0 +1,37 @@
+package config
+
+import (
+	"fmt"
+	"time"
+)
+
+// presenceTTLWarning warns when the Redis presence TTL in use is not longer
+// than client.presence_update_interval. Clients update their presence once per
+// interval; an entry not updated within the TTL expires, and with join/leave
+// the expiry publishes a leave, the next update a join again. A TTL not longer
+// than the interval makes every client of such a channel leave and join over
+// and over. A warning, not an error: such a config started before join/leave
+// came from the expiry sweep, and must keep starting after an upgrade.
+func presenceTTLWarning(c Config) string {
+	var name string
+	var ttl time.Duration
+	switch {
+	case c.PresenceManager.Enabled && c.PresenceManager.Type == "redis":
+		name, ttl = "presence_manager.redis.presence_ttl", c.PresenceManager.Redis.PresenceTTL.ToDuration()
+	case !c.PresenceManager.Enabled && c.Engine.Type == "redis":
+		name, ttl = "engine.redis.presence_ttl", c.Engine.Redis.PresenceTTL.ToDuration()
+	default:
+		return ""
+	}
+	if ttl <= 0 {
+		ttl = 60 * time.Second // Centrifuge's default.
+	}
+	interval := c.Client.PresenceUpdateInterval.ToDuration()
+	if interval <= 0 {
+		interval = 25 * time.Second // Centrifuge's default.
+	}
+	if ttl <= interval {
+		return fmt.Sprintf("%s (%s) is not greater than client.presence_update_interval (%s): presence entries expire between updates, clients leave and join over and over", name, ttl, interval)
+	}
+	return ""
+}

@@ -48,9 +48,6 @@ func (c Config) Validate() error {
 	if err := validateSecondPrecisionDuration(c.Channel.HistoryMetaTTL); err != nil {
 		return fmt.Errorf("in channel.history_meta_ttl: %v", err)
 	}
-	if err := validatePresenceTTL(c); err != nil {
-		return err
-	}
 	if err := validateInitialMetaTTL("channel.history_meta_ttl_initial", c.Channel.HistoryMetaTTLInitial, c); err != nil {
 		return err
 	}
@@ -233,36 +230,6 @@ func validateRpcNamespace(ns configtypes.RpcNamespace, rpcProxyNames []string) e
 	}
 	if err := validateRpcOptions(ns.RpcOptions, rpcProxyNames); err != nil {
 		return err
-	}
-	return nil
-}
-
-// validatePresenceTTL checks that the Redis presence TTL in use is longer than
-// client.presence_update_interval. Clients update their presence once per
-// interval; an entry not updated within the TTL expires, and with join/leave
-// the expiry publishes a leave, the next update a join again. A TTL not longer
-// than the interval would make every client of such a channel leave and join
-// over and over.
-func validatePresenceTTL(c Config) error {
-	var name string
-	var ttl time.Duration
-	switch {
-	case c.PresenceManager.Enabled && c.PresenceManager.Type == "redis":
-		name, ttl = "presence_manager.redis.presence_ttl", c.PresenceManager.Redis.PresenceTTL.ToDuration()
-	case !c.PresenceManager.Enabled && c.Engine.Type == "redis":
-		name, ttl = "engine.redis.presence_ttl", c.Engine.Redis.PresenceTTL.ToDuration()
-	default:
-		return nil
-	}
-	if ttl <= 0 {
-		ttl = 60 * time.Second // Centrifuge's default.
-	}
-	interval := c.Client.PresenceUpdateInterval.ToDuration()
-	if interval <= 0 {
-		interval = 25 * time.Second // Centrifuge's default.
-	}
-	if ttl <= interval {
-		return fmt.Errorf("%s (%s) must be greater than client.presence_update_interval (%s)", name, ttl, interval)
 	}
 	return nil
 }
