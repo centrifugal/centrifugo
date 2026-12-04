@@ -1080,7 +1080,7 @@
         "parameters": [
           {
             "name": "body",
-            "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.",
+            "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.\n\nWith limit set, presence is returned in pages. Paging gives the guarantees\nof Redis SCAN: a client subscribed during the whole paging is returned at\nleast once; a client may be returned on more than one page (deduplicate by\nclient ID); clients subscribing or unsubscribing meanwhile may or may not be\nreturned.",
             "in": "body",
             "required": true,
             "schema": {
@@ -3621,9 +3621,18 @@
         "channel": {
           "type": "string",
           "description": "channel is the name of the channel. Required."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "cursor is the pagination cursor: next_cursor of the previous page,\nempty for the first page. Ignored without limit."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "description": "limit is the approximate number of clients per page. 0 (default)\nreturns all clients at once, without paging. Pages may have more or\nfewer clients; an empty next_cursor ends the paging."
         }
       },
-      "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel."
+      "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.\n\nWith limit set, presence is returned in pages. Paging gives the guarantees\nof Redis SCAN: a client subscribed during the whole paging is returned at\nleast once; a client may be returned on more than one page (deduplicate by\nclient ID); clients subscribing or unsubscribing meanwhile may or may not be\nreturned."
     },
     "PresenceResponse": {
       "type": "object",
@@ -3648,6 +3657,10 @@
             "$ref": "#/definitions/ClientInfo"
           },
           "description": "presence maps client ID to information about the client."
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "next_cursor is the cursor of the next page. Empty if there is no next\npage, and without limit in the request."
         }
       },
       "description": "PresenceResult is the result of a presence call."

@@ -1033,9 +1033,22 @@ message DisconnectResult {}
 
 // PresenceRequest returns the online presence of a channel: all clients
 // currently subscribed to it. Presence must be enabled for the channel.
+//
+// With limit set, presence is returned in pages. Paging gives the guarantees
+// of Redis SCAN: a client subscribed during the whole paging is returned at
+// least once; a client may be returned on more than one page (deduplicate by
+// client ID); clients subscribing or unsubscribing meanwhile may or may not be
+// returned.
 message PresenceRequest {
     // channel is the name of the channel. Required.
     string channel = 1;
+    // cursor is the pagination cursor: next_cursor of the previous page,
+    // empty for the first page. Ignored without limit.
+    string cursor = 2;
+    // limit is the approximate number of clients per page. 0 (default)
+    // returns all clients at once, without paging. Pages may have more or
+    // fewer clients; an empty next_cursor ends the paging.
+    int32 limit = 3;
 }
 
 // PresenceResponse is the response to a PresenceRequest.
@@ -1062,6 +1075,9 @@ message ClientInfo {
 message PresenceResult {
     // presence maps client ID to information about the client.
     map<string, ClientInfo> presence = 1;
+    // next_cursor is the cursor of the next page. Empty if there is no next
+    // page, and without limit in the request.
+    string next_cursor = 2;
 }
 
 // PresenceStatsRequest returns short presence information of a channel: the

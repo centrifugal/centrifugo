@@ -623,7 +623,10 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 		return resp
 	}
 
-	presence, err := h.node.Presence(ch)
+	presence, err := h.node.PresenceWithOptions(ch, centrifuge.PresenceOptions{
+		Cursor: cmd.Cursor,
+		Limit:  int(cmd.Limit),
+	})
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error getting presence for channel")
 		resp.Error = toAPIErr(err)
@@ -641,7 +644,8 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 	}
 
 	resp.Result = &PresenceResult{
-		Presence: apiPresence,
+		Presence:   apiPresence,
+		NextCursor: presence.Cursor,
 	}
 	return resp
 }

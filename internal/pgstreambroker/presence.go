@@ -50,8 +50,8 @@ func (m *PresenceManager) RemovePresence(ch string, info *centrifuge.ClientInfo,
 }
 
 // Presence - see centrifuge.PresenceManager.
-func (m *PresenceManager) Presence(ch string) (map[string]*centrifuge.ClientInfo, error) {
-	return m.memory.Presence(ch)
+func (m *PresenceManager) Presence(ch string, opts centrifuge.PresenceOptions) (centrifuge.PresenceResult, error) {
+	return m.memory.Presence(ch, opts)
 }
 
 // PresenceStats - see centrifuge.PresenceManager.

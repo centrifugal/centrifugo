@@ -491,6 +491,50 @@ func TestPresenceAPI(t *testing.T) {
 	require.Nil(t, resp.Error)
 }
 
+func TestPresenceAPIPages(t *testing.T) {
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	pm, err := centrifuge.NewMemoryPresenceManager(node, centrifuge.MemoryPresenceManagerConfig{})
+	require.NoError(t, err)
+	node.SetPresenceManager(pm)
+	require.NoError(t, node.Run())
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		_, err := pm.AddPresence("test", id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		require.NoError(t, err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Channel.WithoutNamespace.Presence = true
+	cfgContainer, err := config.NewContainer(cfg)
+	require.NoError(t, err)
+	api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
+
+	resp := api.Presence(context.Background(), &PresenceRequest{Channel: "test"})
+	require.Nil(t, resp.Error)
+	require.Len(t, resp.Result.Presence, 5)
+	require.Empty(t, resp.Result.NextCursor)
+
+	seen := map[string]bool{}
+	cursor := ""
+	pages := 0
+	for {
+		resp = api.Presence(context.Background(), &PresenceRequest{Channel: "test", Limit: 2, Cursor: cursor})
+		require.Nil(t, resp.Error)
+		pages++
+		for id, info := range resp.Result.Presence {
+			require.Equal(t, id, info.Client)
+			seen[id] = true
+		}
+		if resp.Result.NextCursor == "" {
+			break
+		}
+		cursor = resp.Result.NextCursor
+	}
+	require.Equal(t, 3, pages)
+	require.Len(t, seen, 5)
+}
+
 func TestPresenceStatsAPI(t *testing.T) {
 	node := nodeWithMemoryEngine()
 	cfg := config.DefaultConfig()

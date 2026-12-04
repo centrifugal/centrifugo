@@ -2471,10 +2471,23 @@ func (*DisconnectResult) Descriptor() ([]byte, []int) {
 
 // PresenceRequest returns the online presence of a channel: all clients
 // currently subscribed to it. Presence must be enabled for the channel.
+//
+// With limit set, presence is returned in pages. Paging gives the guarantees
+// of Redis SCAN: a client subscribed during the whole paging is returned at
+// least once; a client may be returned on more than one page (deduplicate by
+// client ID); clients subscribing or unsubscribing meanwhile may or may not be
+// returned.
 type PresenceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// channel is the name of the channel. Required.
-	Channel       string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
+	Channel string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
+	// cursor is the pagination cursor: next_cursor of the previous page,
+	// empty for the first page. Ignored without limit.
+	Cursor string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// limit is the approximate number of clients per page. 0 (default)
+	// returns all clients at once, without paging. Pages may have more or
+	// fewer clients; an empty next_cursor ends the paging.
+	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2514,6 +2527,20 @@ func (x *PresenceRequest) GetChannel() string {
 		return x.Channel
 	}
 	return ""
+}
+
+func (x *PresenceRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *PresenceRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
 }
 
 // PresenceResponse is the response to a PresenceRequest.
@@ -2648,7 +2675,10 @@ func (x *ClientInfo) GetChanInfo() []byte {
 type PresenceResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// presence maps client ID to information about the client.
-	Presence      map[string]*ClientInfo `protobuf:"bytes,1,rep,name=presence,proto3" json:"presence" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Presence map[string]*ClientInfo `protobuf:"bytes,1,rep,name=presence,proto3" json:"presence" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// next_cursor is the cursor of the next page. Empty if there is no next
+	// page, and without limit in the request.
+	NextCursor    string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2688,6 +2718,13 @@ func (x *PresenceResult) GetPresence() map[string]*ClientInfo {
 		return x.Presence
 	}
 	return nil
+}
+
+func (x *PresenceResult) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
 }
 
 // PresenceStatsRequest returns short presence information of a channel: the
@@ -11186,9 +11223,11 @@ const file_api_proto_rawDesc = "" +
 	"\x12DisconnectResponse\x127\n" +
 	"\x05error\x18\x01 \x01(\v2!.centrifugal.centrifugo.api.ErrorR\x05error\x12D\n" +
 	"\x06result\x18\x02 \x01(\v2,.centrifugal.centrifugo.api.DisconnectResultR\x06result\"\x12\n" +
-	"\x10DisconnectResult\"+\n" +
+	"\x10DisconnectResult\"Y\n" +
 	"\x0fPresenceRequest\x12\x18\n" +
-	"\achannel\x18\x01 \x01(\tR\achannel\"\x8f\x01\n" +
+	"\achannel\x18\x01 \x01(\tR\achannel\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\x8f\x01\n" +
 	"\x10PresenceResponse\x127\n" +
 	"\x05error\x18\x01 \x01(\v2!.centrifugal.centrifugo.api.ErrorR\x05error\x12B\n" +
 	"\x06result\x18\x02 \x01(\v2*.centrifugal.centrifugo.api.PresenceResultR\x06result\"r\n" +
@@ -11197,9 +11236,11 @@ const file_api_proto_rawDesc = "" +
 	"\x04user\x18\x01 \x01(\tR\x04user\x12\x16\n" +
 	"\x06client\x18\x02 \x01(\tR\x06client\x12\x1b\n" +
 	"\tconn_info\x18\x03 \x01(\fR\bconnInfo\x12\x1b\n" +
-	"\tchan_info\x18\x04 \x01(\fR\bchanInfo\"\xcb\x01\n" +
+	"\tchan_info\x18\x04 \x01(\fR\bchanInfo\"\xec\x01\n" +
 	"\x0ePresenceResult\x12T\n" +
-	"\bpresence\x18\x01 \x03(\v28.centrifugal.centrifugo.api.PresenceResult.PresenceEntryR\bpresence\x1ac\n" +
+	"\bpresence\x18\x01 \x03(\v28.centrifugal.centrifugo.api.PresenceResult.PresenceEntryR\bpresence\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\x1ac\n" +
 	"\rPresenceEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12<\n" +
 	"\x05value\x18\x02 \x01(\v2&.centrifugal.centrifugo.api.ClientInfoR\x05value:\x028\x01\"0\n" +
