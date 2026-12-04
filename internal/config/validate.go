@@ -15,7 +15,7 @@ import (
 	"github.com/centrifugal/centrifuge"
 )
 
-var knownBrokers = []string{"memory", "nats", "redis", "redisnats", "postgres"}
+var knownBrokers = []string{"memory", "nats", "redis", "postgres"}
 
 // Validate validates config and returns error if problems found.
 func (c Config) Validate() error {

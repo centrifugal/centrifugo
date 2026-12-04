@@ -265,19 +265,14 @@ var hiddenTestUnmarshal = map[string]func([]byte, any) error{
 // options tagged expose:"-" – whichever the build defines.
 func TestWithoutHiddenFields_Config(t *testing.T) {
 	conf := defaultTestConfig(t)
-	// Defaults fill in the hidden RedisNats section.
-	require.NotNil(t, conf.Broker.RedisNats)
 	out, err := withoutHiddenFields(conf)
 	require.NoError(t, err)
-	require.NotNil(t, conf.Broker.RedisNats, "the config itself is not changed")
 	for format, marshal := range hiddenTestFormats {
 		t.Run(format, func(t *testing.T) {
 			full, err := marshal(conf)
 			require.NoError(t, err)
-			require.Contains(t, string(full), "redisnats")
 			got, err := marshal(out)
 			require.NoError(t, err)
-			require.NotContains(t, string(got), "redisnats")
 
 			var expected, actual map[string]any
 			require.NoError(t, hiddenTestUnmarshal[format](full, &expected))

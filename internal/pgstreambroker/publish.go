@@ -165,23 +165,9 @@ func (e *PostgresStreamBroker) historyMetaTTL(requested time.Duration) time.Dura
 	return e.conf.StreamRetention
 }
 
-// PublishJoin publishes a join event. In fanout mode, short-circuits to the
-// inner Broker (bypassing PG entirely). In non-fanout mode, inserts a kind=1
-// row via the publish_join SQL function (which acquires the shard lock).
-func (e *PostgresStreamBroker) PublishJoin(ch string, info *centrifuge.ClientInfo) error {
-	if e.conf.Broker != nil {
-		return e.conf.Broker.PublishJoin(ch, info)
-	}
-	return e.publishJoinViaHistory(ch, info)
-}
-
-// PublishLeave mirrors PublishJoin for leave events (kind=2).
-func (e *PostgresStreamBroker) PublishLeave(ch string, info *centrifuge.ClientInfo) error {
-	if e.conf.Broker != nil {
-		return e.conf.Broker.PublishLeave(ch, info)
-	}
-	return e.publishLeaveViaHistory(ch, info)
-}
+// Join and leave are written to the outbox (kind=1, kind=2 rows) by the
+// PresenceManager (presence.go) through the functions below, and delivered by
+// the outbox poller to its event handler.
 
 func (e *PostgresStreamBroker) publishJoinViaHistory(ch string, info *centrifuge.ClientInfo) error {
 	return e.publishJoinLeaveViaHistory(e.names.publishJoin, ch, info)

@@ -411,12 +411,13 @@ func TestPostgresStreamBroker_RemoveHistory(t *testing.T) {
 	require.NotEmpty(t, sp.Epoch)
 }
 
-// TestPostgresStreamBroker_PublishJoinLeave verifies that PublishJoin and
-// PublishLeave events are delivered to the broker event handler in non-fanout
-// mode via the outbox worker.
-func TestPostgresStreamBroker_PublishJoinLeave(t *testing.T) {
+// TestPostgresPresenceManager_JoinLeave verifies that the presence manager
+// writes the join/leave it decides into the outbox, and the outbox worker
+// delivers them to its event handler: once each (a presence update of a
+// present client publishes nothing).
+func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	t.Parallel()
-	e, _, handler := newTestPostgresStreamBroker(t)
+	e, node, handler := newTestPostgresStreamBroker(t)
 
 	channel := "test_join_leave"
 	var probeReceived, joinCount, leaveCount int32
@@ -427,20 +428,23 @@ func TestPostgresStreamBroker_PublishJoinLeave(t *testing.T) {
 		return nil
 	}
 	handler.HandleJoinFunc = func(ch string, info *centrifuge.ClientInfo) error {
-		if ch == channel {
+		if ch == channel && info.ClientID == "client-1" && info.UserID == "user-1" {
 			atomic.AddInt32(&joinCount, 1)
 		}
 		return nil
 	}
 	handler.HandleLeaveFunc = func(ch string, info *centrifuge.ClientInfo) error {
-		if ch == channel {
+		if ch == channel && info.ClientID == "client-1" {
 			atomic.AddInt32(&leaveCount, 1)
 		}
 		return nil
 	}
+	pm, err := NewPresenceManager(node, e)
+	require.NoError(t, err)
+	require.NoError(t, pm.RegisterEventHandler(handler))
 
 	// Gate on probe delivery to ensure outbox workers have completed initCursor.
-	_, err := e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
+	_, err = e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -449,8 +453,19 @@ func TestPostgresStreamBroker_PublishJoinLeave(t *testing.T) {
 		return atomic.LoadInt32(&probeReceived) == 1
 	}, 10*time.Second, 10*time.Millisecond, "outbox workers not ready: probe not delivered")
 
-	require.NoError(t, e.PublishJoin(channel, &centrifuge.ClientInfo{ClientID: "client-1", UserID: "user-1"}))
-	require.NoError(t, e.PublishLeave(channel, &centrifuge.ClientInfo{ClientID: "client-1", UserID: "user-1"}))
+	info := &centrifuge.ClientInfo{ClientID: "client-1", UserID: "user-1"}
+	res, err := pm.AddPresence(channel, info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	require.NoError(t, err)
+	require.True(t, res.Joined)
+	res, err = pm.AddPresence(channel, info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	require.NoError(t, err)
+	require.False(t, res.Joined)
+	p, err := pm.Presence(channel)
+	require.NoError(t, err)
+	require.Len(t, p, 1)
+	rres, err := pm.RemovePresence(channel, info, centrifuge.RemovePresenceOptions{EmitLeave: true})
+	require.NoError(t, err)
+	require.True(t, rres.Left)
 
 	require.Eventually(t, func() bool {
 		return atomic.LoadInt32(&joinCount) >= 1 && atomic.LoadInt32(&leaveCount) >= 1
@@ -857,7 +872,10 @@ func TestPostgresStreamBroker_DeltaCompression(t *testing.T) {
 // outbox worker to advance cursor past the in-progress publication.
 func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing.T) {
 	t.Parallel()
-	e, _, handler := newTestPostgresStreamBroker(t)
+	e, node, handler := newTestPostgresStreamBroker(t)
+	pm, err := NewPresenceManager(node, e)
+	require.NoError(t, err)
+	require.NoError(t, pm.RegisterEventHandler(handler))
 
 	channel := "test_shard_lock_race"
 
@@ -885,7 +903,7 @@ func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing
 	// have finished initCursor and are actively polling. Without this, the
 	// workers' SELECT MAX(id) can race with the INSERTs below, setting the
 	// cursor past already-committed rows (permanent loss, not a timing issue).
-	_, err := e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
+	_, err = e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -909,7 +927,7 @@ func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing
 	go func() {
 		defer wg.Done()
 		for i := 0; i < totalJoins; i++ {
-			require.NoError(t, e.PublishJoin(channel, &centrifuge.ClientInfo{
+			require.NoError(t, e.publishJoinViaHistory(channel, &centrifuge.ClientInfo{
 				ClientID: fmt.Sprintf("c%d", i),
 				UserID:   fmt.Sprintf("u%d", i),
 			}))
@@ -932,8 +950,8 @@ func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing
 // TestPostgresStreamBroker_RedisFanout exercises fanout mode end-to-end using
 // a centrifuge.MemoryBroker as the inner broker (a real Redis isn't required
 // to verify the fanout machinery — what we're testing is that the PG outbox
-// reads rows and forwards them to the inner broker's Publish, and that
-// PublishJoin/PublishLeave bypass PG entirely).
+// reads rows and forwards them to the inner broker's Publish; join/leave go
+// through the presence manager of the inner broker's type, not PG).
 func TestPostgresStreamBroker_RedisFanout(t *testing.T) {
 	node, err := centrifuge.New(centrifuge.Config{})
 	require.NoError(t, err)
@@ -992,17 +1010,6 @@ func TestPostgresStreamBroker_RedisFanout(t *testing.T) {
 	), channel).Scan(&count)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-
-	// PublishJoin should bypass PG entirely (go through the inner broker).
-	require.NoError(t, e.PublishJoin(channel, &centrifuge.ClientInfo{ClientID: "c1"}))
-
-	// Verify NO join row was written to PG.
-	err = e.pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s WHERE channel = $1 AND kind = 1`,
-		e.names.stream,
-	), channel).Scan(&count)
-	require.NoError(t, err)
-	require.Equal(t, 0, count, "PublishJoin in fanout mode should NOT write to PG")
 }
 
 // TestPostgresStreamBroker_EpochGeneration verifies that the first publish

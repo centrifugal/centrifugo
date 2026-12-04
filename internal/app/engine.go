@@ -12,7 +12,6 @@ import (
 	"github.com/centrifugal/centrifugo/v6/internal/natsbroker"
 	"github.com/centrifugal/centrifugo/v6/internal/pgmapbroker"
 	"github.com/centrifugal/centrifugo/v6/internal/pgstreambroker"
-	"github.com/centrifugal/centrifugo/v6/internal/redisnatsbroker"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/rs/zerolog/log"
@@ -21,6 +20,29 @@ import (
 // configureEngines creates the broker, presence manager and controller and
 // sets them on the node.
 func (a *App) configureEngines() error {
+	broker, presenceManager, err := a.createEngines()
+	if err != nil {
+		return err
+	}
+	cfg := a.container.Config()
+	if cfg.Controller.Enabled {
+		controller, err := controllers.New(a.node, cfg.Controller)
+		if err != nil {
+			return fmt.Errorf("error creating controller: %v", err)
+		}
+		// The node doesn't close its controller.
+		a.closeOnStop("controller", controller)
+		if controller != nil {
+			a.node.SetController(controller)
+		}
+	}
+	a.node.SetBroker(broker)
+	a.node.SetPresenceManager(presenceManager)
+	return nil
+}
+
+// createEngines creates the broker and the presence manager.
+func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, error) {
 	node := a.node
 	cfgContainer := a.container
 	cfg := cfgContainer.Config()
@@ -41,7 +63,7 @@ func (a *App) configureEngines() error {
 				broker = redisBroker
 			}
 		default:
-			return fmt.Errorf("unknown engine type: %s", cfg.Engine.Type)
+			return nil, nil, fmt.Errorf("unknown engine type: %s", cfg.Engine.Type)
 		}
 		event := log.Info().Str("engine_type", cfg.Engine.Type)
 		if engineMode != "" {
@@ -51,11 +73,19 @@ func (a *App) configureEngines() error {
 		a.closeOnStop("engine broker", broker)
 		a.closeOnStop("engine presence manager", presenceManager)
 		if err != nil {
-			return fmt.Errorf("error creating engine: %v", err)
+			return nil, nil, fmt.Errorf("error creating engine: %v", err)
 		}
 	} else {
 		log.Info().Msgf("both broker and presence manager enabled, skip engine initialization")
 	}
+
+	// Join/leave are delivered by the presence manager. Without an explicit
+	// one, an engine memory presence manager would keep a distributed
+	// broker's join/leave on each node: it follows the broker instead
+	// (keeping presence data in node memory where it was, except with a
+	// Redis broker, which gets the Redis presence manager).
+	followBroker := cfg.Broker.Enabled && !cfg.PresenceManager.Enabled && cfg.Engine.Type == "memory"
+	var brokerPresenceManager centrifuge.PresenceManager
 
 	if cfg.Broker.Enabled {
 		var err error
@@ -72,46 +102,41 @@ func (a *App) configureEngines() error {
 			broker, err = createMemoryBroker(node)
 		case "redis":
 			var redisBroker *centrifuge.RedisBroker
-			redisBroker, brokerMode, err = a.createRedisBroker(node, cfgContainer)
+			var redisShards []*centrifuge.RedisShard
+			redisBroker, redisShards, brokerMode, err = a.createRedisBroker(node, cfgContainer)
 			if redisBroker != nil {
 				broker = redisBroker
+			}
+			if err == nil && followBroker {
+				brokerPresenceManager, err = confighelpers.CentrifugeRedisPresenceManager(
+					node, cfg.Broker.Redis.Prefix, redisShards, configtypes.RedisPresenceManagerCommon{})
 			}
 		case "nats":
 			var natsBroker *natsbroker.NatsBroker
 			natsBroker, err = NatsBroker(node, cfgContainer)
 			if natsBroker != nil {
 				broker = natsBroker
+				if followBroker {
+					brokerPresenceManager, err = natsbroker.NewPresenceManager(node, natsBroker)
+				}
 			}
 			brokerMode = "nats"
 		case "postgres":
-			broker, err = createPostgresStreamBroker(node, cfg.Broker.Postgres)
+			var pgBroker *pgstreambroker.PostgresStreamBroker
+			pgBroker, err = createPostgresStreamBroker(node, cfg.Broker.Postgres)
+			if pgBroker != nil {
+				broker = pgBroker
+				if followBroker {
+					brokerPresenceManager, err = pgstreambroker.NewPresenceManager(node, pgBroker)
+				}
+			}
 			brokerMode = "postgres"
-		case "redisnats":
-			if !cfg.EnableUnreleasedFeatures {
-				return fmt.Errorf("redisnats broker requires enable_unreleased_features on")
-			}
-			log.Warn().Msg("redisnats broker is not released, it may be changed or removed at any point")
-			redisBroker, redisBrokerMode, err := a.createRedisBroker(node, cfgContainer)
-			if err != nil {
-				return fmt.Errorf("error creating redis broker: %v", err)
-			}
-			a.closeOnStop("redis broker", redisBroker)
-			brokerMode = redisBrokerMode + "+nats"
-			natsBroker, err := NatsBroker(node, cfgContainer)
-			if err != nil {
-				return fmt.Errorf("error creating nats broker: %v", err)
-			}
-			a.closeOnStop("nats broker", natsBroker)
-			broker, err = redisnatsbroker.New(natsBroker, redisBroker)
-			if err != nil {
-				return fmt.Errorf("error creating redisnats broker: %v", err)
-			}
 		default:
-			return fmt.Errorf("unknown broker type: %s", cfg.Broker.Type)
+			return nil, nil, fmt.Errorf("unknown broker type: %s", cfg.Broker.Type)
 		}
 		a.closeOnStop("broker", broker)
 		if err != nil {
-			return fmt.Errorf("error creating broker: %v", err)
+			return nil, nil, fmt.Errorf("error creating broker: %v", err)
 		}
 		event := log.Info().Str("broker_type", cfg.Broker.Type)
 		if brokerMode != "" {
@@ -137,36 +162,30 @@ func (a *App) configureEngines() error {
 		case "redis":
 			presenceManager, presenceManagerMode, err = a.createRedisPresenceManager(node, cfgContainer)
 		default:
-			return fmt.Errorf("unknown presence manager type: %s", cfg.PresenceManager.Type)
+			return nil, nil, fmt.Errorf("unknown presence manager type: %s", cfg.PresenceManager.Type)
 		}
 		a.closeOnStop("presence manager", presenceManager)
 		if err != nil {
-			return fmt.Errorf("error creating presence manager: %v", err)
+			return nil, nil, fmt.Errorf("error creating presence manager: %v", err)
 		}
 		event := log.Info().Str("presence_manager_type", cfg.PresenceManager.Type)
 		if presenceManagerMode != "" {
 			event.Str("presence_manager_mode", presenceManagerMode)
 		}
 		event.Msg("presence manager is enabled, using it instead of presence manager from engine")
+	} else if brokerPresenceManager != nil {
+		// The engine's memory presence manager is replaced: close it.
+		if c, ok := presenceManager.(centrifuge.Closer); ok {
+			_ = c.Close(context.Background())
+		}
+		presenceManager = brokerPresenceManager
+		a.closeOnStop("presence manager", presenceManager)
+		log.Info().Str("broker_type", cfg.Broker.Type).Msg("presence manager follows the broker: join/leave go through it")
 	} else {
 		log.Info().Msgf("explicit presence manager not provided, using the one from engine")
 	}
 
-	if cfg.Controller.Enabled {
-		controller, err := controllers.New(node, cfg.Controller)
-		if err != nil {
-			return fmt.Errorf("error creating controller: %v", err)
-		}
-		// The node doesn't close its controller.
-		a.closeOnStop("controller", controller)
-		if controller != nil {
-			node.SetController(controller)
-		}
-	}
-
-	node.SetBroker(broker)
-	node.SetPresenceManager(presenceManager)
-	return nil
+	return broker, presenceManager, nil
 }
 
 func createMemoryBroker(n *centrifuge.Node) (centrifuge.Broker, error) {
@@ -181,7 +200,7 @@ func createMemoryBroker(n *centrifuge.Node) (centrifuge.Broker, error) {
 	return broker, nil
 }
 
-func createPostgresStreamBroker(node *centrifuge.Node, pgCfg configtypes.PostgresStreamBroker) (centrifuge.Broker, error) {
+func createPostgresStreamBroker(node *centrifuge.Node, pgCfg configtypes.PostgresStreamBroker) (*pgstreambroker.PostgresStreamBroker, error) {
 	pgBrokerCfg := pgstreambroker.PostgresStreamBrokerConfig{
 		DSN:                    pgCfg.DSN,
 		TLS:                    pgCfg.TLS,
@@ -295,18 +314,18 @@ func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Contain
 	return broker, presenceManager, mode, nil
 }
 
-func (a *App) createRedisBroker(n *centrifuge.Node, cfgContainer *config.Container) (*centrifuge.RedisBroker, string, error) {
+func (a *App) createRedisBroker(n *centrifuge.Node, cfgContainer *config.Container) (*centrifuge.RedisBroker, []*centrifuge.RedisShard, string, error) {
 	cfg := cfgContainer.Config()
 	redisShards, mode, err := a.redisShards("broker", n, cfg.Broker.Redis.Redis)
 	if err != nil {
-		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
+		return nil, nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
 	broker, err := confighelpers.CentrifugeRedisBroker(
-		n, cfg.Broker.Redis.Prefix, redisShards, cfg.Broker.Redis.RedisBrokerCommon, cfg.Broker.Type == "redisnats")
+		n, cfg.Broker.Redis.Prefix, redisShards, cfg.Broker.Redis.RedisBrokerCommon, false)
 	if err != nil {
-		return nil, mode, fmt.Errorf("error creating Redis broker: %w", err)
+		return nil, redisShards, mode, fmt.Errorf("error creating Redis broker: %w", err)
 	}
-	return broker, mode, nil
+	return broker, redisShards, mode, nil
 }
 
 func (a *App) createRedisPresenceManager(n *centrifuge.Node, cfgContainer *config.Container) (centrifuge.PresenceManager, string, error) {

@@ -240,42 +240,6 @@ func (b *NatsBroker) PublishWithStreamPosition(ch string, data []byte, opts cent
 	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
 }
 
-// PublishJoin - see Broker interface description.
-func (b *NatsBroker) PublishJoin(ch string, info *centrifuge.ClientInfo) error {
-	if b.config.RawMode.Enabled {
-		return nil
-	}
-	push := &protocol.Push{
-		Channel: ch,
-		Join: &protocol.Join{
-			Info: infoToProto(info),
-		},
-	}
-	byteMessage, err := push.MarshalCF()
-	if err != nil {
-		return err
-	}
-	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
-}
-
-// PublishLeave - see Broker interface description.
-func (b *NatsBroker) PublishLeave(ch string, info *centrifuge.ClientInfo) error {
-	if b.config.RawMode.Enabled {
-		return nil
-	}
-	push := &protocol.Push{
-		Channel: ch,
-		Leave: &protocol.Leave{
-			Info: infoToProto(info),
-		},
-	}
-	byteMessage, err := push.MarshalCF()
-	if err != nil {
-		return err
-	}
-	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
-}
-
 // PublishControl - see Broker interface description.
 func (b *NatsBroker) PublishControl(data []byte, nodeID, _ string) error {
 	var channelID channelID
@@ -344,10 +308,9 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 		delta := push.Pub.Delta
 		push.Pub.Delta = false
 		_ = b.eventHandler.HandlePublication(subChannel, pubFromProto(push.Pub, specificChannel), sp, delta, nil)
-	} else if push.Join != nil {
-		_ = b.eventHandler.HandleJoin(push.Channel, infoFromProto(push.Join.Info))
-	} else if push.Leave != nil {
-		_ = b.eventHandler.HandleLeave(push.Channel, infoFromProto(push.Leave.Info))
+	} else if push.Join != nil || push.Leave != nil {
+		// Join/leave come over the presence manager's subjects now (see
+		// presence.go): one from an older node is ignored.
 	} else {
 		log.Warn().Str("push", fmt.Sprintf("%v", &push)).Msg("unknown push from Nats")
 	}

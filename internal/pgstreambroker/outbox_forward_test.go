@@ -30,19 +30,9 @@ func (b *forwardRecorder) Publish(ch string, data []byte, o centrifuge.PublishOp
 	return centrifuge.PublishResult{}, nil
 }
 
-func (b *forwardRecorder) PublishJoin(ch string, info *centrifuge.ClientInfo) error {
-	b.calls = append(b.calls, "join "+ch+" "+info.ClientID)
-	return nil
-}
-
-func (b *forwardRecorder) PublishLeave(ch string, info *centrifuge.ClientInfo) error {
-	b.calls = append(b.calls, "leave "+ch+" "+info.ClientID)
-	return nil
-}
-
 // One outbox batch reaches the fan-out broker complete and in the order of
-// its rows, join and leave rows between publications included, and a failed
-// publication doesn't stop the ones after it.
+// its rows (join and leave rows between publications are skipped), and a
+// failed publication doesn't stop the ones after it.
 func TestPostgresStreamBroker_OutboxForward(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,8 +58,9 @@ func TestPostgresStreamBroker_OutboxForward(t *testing.T) {
 		_, err := e.Publish(ch, []byte(data), opts)
 		require.NoError(t, err)
 	}
-	// PublishJoin and PublishLeave skip Postgres with a fan-out broker, so
-	// their rows are written as a node without one writes them.
+	// Join and leave rows (written by the postgres presence manager of a node
+	// without a fan-out broker) are skipped here: with a fan-out broker
+	// join/leave go through the presence manager of its type.
 	row := func(function, client string) {
 		t.Helper()
 		_, err := e.pool.Exec(ctx, fmt.Sprintf(`SELECT %s(p_channel => 'a', p_client_id => $1, p_user_id => 'u', p_num_shards => 1)`, function), client)
@@ -89,10 +80,8 @@ func TestPostgresStreamBroker_OutboxForward(t *testing.T) {
 	require.Equal(t, []string{
 		"pub a 1 1 tags=map[k:v] client=c delta=false prev= epoch=true",
 		"pub a 2 2 tags=map[] client= delta=true prev=1 epoch=true",
-		"join a j",
 		"pub b 1 fail tags=map[] client= delta=false prev= epoch=true",
 		"pub a 3 3 tags=map[] client= delta=false prev= epoch=true",
-		"leave a l",
 		"pub b 2 4 tags=map[] client= delta=false prev= epoch=true",
 	}, inner.calls)
 }

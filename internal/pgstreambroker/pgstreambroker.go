@@ -346,15 +346,18 @@ type PostgresStreamBroker struct {
 	readPools    []*pgxpool.Pool
 	notifyPool   *pgxpool.Pool // Dedicated single-conn pool for LISTEN; nil = use pool
 	eventHandler centrifuge.BrokerEventHandler
-	closeCh      chan struct{}
-	closeOnce    sync.Once
-	poolsOnce    sync.Once
-	running      atomic.Bool
-	cancelCtx    context.Context
-	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{}
-	sampler      *metricsSampler
-	emptyMeta    *pgemptymeta.Lazy
+	// presenceHandler receives the join/leave rows of the outbox, set by the
+	// PresenceManager (after the outbox loops started).
+	presenceHandler atomic.Pointer[centrifuge.PresenceEventHandler]
+	closeCh         chan struct{}
+	closeOnce       sync.Once
+	poolsOnce       sync.Once
+	running         atomic.Bool
+	cancelCtx       context.Context
+	cancelFunc      context.CancelFunc
+	notifyCh        chan struct{}
+	sampler         *metricsSampler
+	emptyMeta       *pgemptymeta.Lazy
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
 	wg sync.WaitGroup
 
