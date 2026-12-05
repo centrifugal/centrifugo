@@ -3624,10 +3624,10 @@
         },
         "joined_at": {
           "type": "integer",
-          "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
+          "description": "joined_at is the join time, Unix milliseconds, set with ordered (0\notherwise). Clients which joined in the same millisecond are ordered\nby client ID."
         }
       },
-      "description": "PresenceItem is a client of an ordered presence request."
+      "description": "PresenceItem is a client returned by a presence request with limit or\nordered."
     },
     "PresenceRequest": {
       "type": "object",
@@ -3643,7 +3643,7 @@
         "limit": {
           "type": "integer",
           "format": "int32",
-          "description": "limit is the approximate number of clients per page. 0 (default)\nreturns all clients at once, without paging. Pages may have more or\nfewer clients; an empty next_cursor ends the paging. With ordered,\npages have exactly limit clients, except the last one (or a page which\nskipped many expired entries)."
+          "description": "limit is the approximate number of clients per page, returned in\nitems (presence stays empty). 0 (default) returns all clients at once\nin presence, without paging. Pages may have more or\nfewer clients; an empty next_cursor ends the paging. With ordered,\npages have exactly limit clients, except the last one (or a page which\nskipped many expired entries)."
         },
         "ordered": {
           "type": "boolean",
@@ -3678,7 +3678,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/ClientInfo"
           },
-          "description": "presence maps client ID to information about the client."
+          "description": "presence maps client ID to information about the client: the result\nof a request without limit and without ordered."
         },
         "next_cursor": {
           "type": "string",
@@ -3690,7 +3690,7 @@
             "type": "object",
             "$ref": "#/definitions/PresenceItem"
           },
-          "description": "items are the clients of an ordered request, in order."
+          "description": "items are the clients of a request with limit or ordered (presence\nstays empty then): a page with limit, in join time order with ordered."
         }
       },
       "description": "PresenceResult is the result of a presence call."

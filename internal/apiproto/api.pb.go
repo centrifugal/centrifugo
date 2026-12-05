@@ -2485,8 +2485,9 @@ type PresenceRequest struct {
 	// empty for the first page. Ignored without limit. Opaque: pass it as
 	// received, never build or change it; its format may change.
 	Cursor string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	// limit is the approximate number of clients per page. 0 (default)
-	// returns all clients at once, without paging. Pages may have more or
+	// limit is the approximate number of clients per page, returned in
+	// items (presence stays empty). 0 (default) returns all clients at once
+	// in presence, without paging. Pages may have more or
 	// fewer clients; an empty next_cursor ends the paging. With ordered,
 	// pages have exactly limit clients, except the last one (or a page which
 	// skipped many expired entries).
@@ -2699,12 +2700,14 @@ func (x *ClientInfo) GetChanInfo() []byte {
 // PresenceResult is the result of a presence call.
 type PresenceResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// presence maps client ID to information about the client.
+	// presence maps client ID to information about the client: the result
+	// of a request without limit and without ordered.
 	Presence map[string]*ClientInfo `protobuf:"bytes,1,rep,name=presence,proto3" json:"presence" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// next_cursor is the cursor of the next page. Empty if there is no next
 	// page, and without limit in the request. Opaque: pass it as is.
 	NextCursor string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
-	// items are the clients of an ordered request, in order.
+	// items are the clients of a request with limit or ordered (presence
+	// stays empty then): a page with limit, in join time order with ordered.
 	Items         []*PresenceItem `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2761,13 +2764,15 @@ func (x *PresenceResult) GetItems() []*PresenceItem {
 	return nil
 }
 
-// PresenceItem is a client of an ordered presence request.
+// PresenceItem is a client returned by a presence request with limit or
+// ordered.
 type PresenceItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// info is information about the client.
 	Info *ClientInfo `protobuf:"bytes,1,opt,name=info,proto3" json:"info,omitempty"`
-	// joined_at is the join time, Unix milliseconds. Clients which joined in
-	// the same millisecond are ordered by client ID.
+	// joined_at is the join time, Unix milliseconds, set with ordered (0
+	// otherwise). Clients which joined in the same millisecond are ordered
+	// by client ID.
 	JoinedAt      int64 `protobuf:"varint,2,opt,name=joined_at,json=joinedAt,proto3" json:"joined_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

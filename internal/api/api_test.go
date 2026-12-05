@@ -514,6 +514,7 @@ func TestPresenceAPIPages(t *testing.T) {
 	resp := api.Presence(context.Background(), &PresenceRequest{Channel: "test"})
 	require.Nil(t, resp.Error)
 	require.Len(t, resp.Result.Presence, 5)
+	require.Empty(t, resp.Result.Items, "the full read keeps the presence map")
 	require.Empty(t, resp.Result.NextCursor)
 
 	seen := map[string]bool{}
@@ -523,9 +524,11 @@ func TestPresenceAPIPages(t *testing.T) {
 		resp = api.Presence(context.Background(), &PresenceRequest{Channel: "test", Limit: 2, Cursor: cursor})
 		require.Nil(t, resp.Error)
 		pages++
-		for id, info := range resp.Result.Presence {
-			require.Equal(t, id, info.Client)
-			seen[id] = true
+		require.Empty(t, resp.Result.Presence, "pages come in items")
+		require.NotNil(t, resp.Result.Presence)
+		for _, item := range resp.Result.Items {
+			require.Zero(t, item.JoinedAt)
+			seen[item.Info.Client] = true
 		}
 		if resp.Result.NextCursor == "" {
 			break
@@ -536,7 +539,7 @@ func TestPresenceAPIPages(t *testing.T) {
 	require.Len(t, seen, 5)
 }
 
-// Ordered presence through the API: entries in join time order both ways,
+// Ordered presence through the API: items in join time order both ways,
 // exact pages, join times; bad requests for channels without presence_ordered
 // and for bad cursors. The JSON request and result carry the new fields.
 func TestPresenceAPIOrdered(t *testing.T) {

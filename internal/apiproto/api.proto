@@ -593,8 +593,9 @@ message PresenceRequest {
     // empty for the first page. Ignored without limit. Opaque: pass it as
     // received, never build or change it; its format may change.
     string cursor = 2;
-    // limit is the approximate number of clients per page. 0 (default)
-    // returns all clients at once, without paging. Pages may have more or
+    // limit is the approximate number of clients per page, returned in
+    // items (presence stays empty). 0 (default) returns all clients at once
+    // in presence, without paging. Pages may have more or
     // fewer clients; an empty next_cursor ends the paging. With ordered,
     // pages have exactly limit clients, except the last one (or a page which
     // skipped many expired entries).
@@ -631,21 +632,25 @@ message ClientInfo {
 
 // PresenceResult is the result of a presence call.
 message PresenceResult {
-    // presence maps client ID to information about the client.
+    // presence maps client ID to information about the client: the result
+    // of a request without limit and without ordered.
     map<string, ClientInfo> presence = 1;
     // next_cursor is the cursor of the next page. Empty if there is no next
     // page, and without limit in the request. Opaque: pass it as is.
     string next_cursor = 2;
-    // items are the clients of an ordered request, in order.
+    // items are the clients of a request with limit or ordered (presence
+    // stays empty then): a page with limit, in join time order with ordered.
     repeated PresenceItem items = 3;
 }
 
-// PresenceItem is a client of an ordered presence request.
+// PresenceItem is a client returned by a presence request with limit or
+// ordered.
 message PresenceItem {
     // info is information about the client.
     ClientInfo info = 1;
-    // joined_at is the join time, Unix milliseconds. Clients which joined in
-    // the same millisecond are ordered by client ID.
+    // joined_at is the join time, Unix milliseconds, set with ordered (0
+    // otherwise). Clients which joined in the same millisecond are ordered
+    // by client ID.
     int64 joined_at = 2;
 }
 
