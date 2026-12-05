@@ -42,7 +42,7 @@ func newBenchPostgresStreamBroker(b *testing.B) (*PostgresStreamBroker, *centrif
 	require.NoError(b, e.EnsureSchema(ctx))
 
 	handler := &testBrokerEventHandler{}
-	require.NoError(b, e.RegisterBrokerEventHandler(handler))
+	require.NoError(b, e.RegisterEventHandler(handler))
 	require.NoError(b, node.Run())
 
 	b.Cleanup(func() {

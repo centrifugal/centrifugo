@@ -103,11 +103,11 @@ func (m *PresenceManager) handleMessage(msg *nats.Msg) {
 
 // AddPresence - see centrifuge.PresenceManager. The join, if any, goes out
 // over Nats through natsPresencePublisher.
-func (m *PresenceManager) AddPresence(ch string, clientID string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
+func (m *PresenceManager) AddPresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
 	if m.broker.config.RawMode.Enabled {
 		opts.EmitJoin = false
 	}
-	return m.memory.AddPresence(ch, clientID, info, opts)
+	return m.memory.AddPresence(ch, info, opts)
 }
 
 // RemovePresence - see centrifuge.PresenceManager.

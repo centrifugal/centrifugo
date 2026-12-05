@@ -218,7 +218,7 @@ type PostgresMapBroker struct {
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
 	notifyCh     chan struct{} // nil when UseNotify is false
-	// wg tracks the goroutines started by RegisterBrokerEventHandler.
+	// wg tracks the goroutines started by RegisterEventHandler.
 	wg sync.WaitGroup
 
 	// workersInitialized[i] flips true once shard i's outbox worker completes
@@ -620,7 +620,7 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 	if e.conf.Broker != nil {
 		// When inner Broker is configured, register it for PUB/SUB fan-out
 		// and use advisory lock workers to ensure only one node per shard polls.
-		if err := e.conf.Broker.RegisterBrokerEventHandler(h); err != nil {
+		if err := e.conf.Broker.RegisterEventHandler(h); err != nil {
 			return fmt.Errorf("postgres map broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {

@@ -501,7 +501,7 @@ func TestPresenceAPIPages(t *testing.T) {
 	require.NoError(t, node.Run())
 	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
-		_, err := pm.AddPresence("test", id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		_, err := pm.AddPresence("test", &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
 		require.NoError(t, err)
 	}
 
@@ -561,10 +561,10 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	const ch = "ordered:room"
 	var order []string
 	for _, id := range []string{"e", "d", "c", "b", "a"} {
-		res, err := pm.AddPresence(ch, id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		res, err := pm.AddPresence(ch, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
 		require.NoError(t, err)
 		require.Positive(t, res.JoinedAt)
-		_, err = pm.AddPresence("test", id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		_, err = pm.AddPresence("test", &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
 		require.NoError(t, err)
 		order = append(order, id)
 		time.Sleep(2 * time.Millisecond) // join order, not client ID order

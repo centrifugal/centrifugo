@@ -169,7 +169,7 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 				},
 			}
 			_ = b1.RegisterControlEventHandler(brokerEventHandler)
-			_ = b1.RegisterBrokerEventHandler(brokerEventHandler)
+			_ = b1.RegisterEventHandler(brokerEventHandler)
 			// Join/leave come through the presence manager.
 			pm1, err := NewPresenceManager(node1, b1, nil)
 			require.NoError(t, err)
@@ -200,11 +200,11 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 				require.NoError(t, err)
 				if tt.TestJoinLeave {
 					info := &centrifuge.ClientInfo{ClientID: "c" + strconv.Itoa(i)}
-					res, err := pm2.AddPresence("test."+strconv.Itoa(i), info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+					res, err := pm2.AddPresence("test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
 					require.True(t, res.Joined)
 					// A presence update of a present client publishes nothing.
-					res, err = pm2.AddPresence("test."+strconv.Itoa(i), info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+					res, err = pm2.AddPresence("test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
 					require.False(t, res.Joined)
 					rres, err := pm2.RemovePresence("test."+strconv.Itoa(i), info, centrifuge.RemovePresenceOptions{EmitLeave: true})
@@ -273,7 +273,7 @@ func TestNatsPubSubTwoNodes_ChannelReplacement(t *testing.T) {
 		},
 	}
 	_ = b1.RegisterControlEventHandler(brokerEventHandler)
-	_ = b1.RegisterBrokerEventHandler(brokerEventHandler)
+	_ = b1.RegisterEventHandler(brokerEventHandler)
 
 	for i := 0; i < msgNum; i++ {
 		require.NoError(t, b1.Subscribe("test:"+strconv.Itoa(i)))
@@ -332,7 +332,7 @@ func TestNatsPublishWithStreamPosition(t *testing.T) {
 				},
 			}
 			_ = b.RegisterControlEventHandler(handler)
-			_ = b.RegisterBrokerEventHandler(handler)
+			_ = b.RegisterEventHandler(handler)
 			require.NoError(t, b.Subscribe("test"))
 
 			sp := centrifuge.StreamPosition{Offset: 5, Epoch: "epoch"}

@@ -14,7 +14,7 @@ func TestPresenceManagerOrdered(t *testing.T) {
 	pm, err := NewPresenceManager(node, &NatsBroker{}, func(ch string) bool { return ch == "ordered" })
 	require.NoError(t, err)
 	for _, ch := range []string{"ordered", "plain"} {
-		res, err := pm.AddPresence(ch, "c1", &centrifuge.ClientInfo{ClientID: "c1", UserID: "u1"}, centrifuge.AddPresenceOptions{})
+		res, err := pm.AddPresence(ch, &centrifuge.ClientInfo{ClientID: "c1", UserID: "u1"}, centrifuge.AddPresenceOptions{})
 		require.NoError(t, err)
 		require.Equal(t, ch == "ordered", res.JoinedAt > 0)
 	}

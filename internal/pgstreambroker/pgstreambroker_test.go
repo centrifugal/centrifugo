@@ -92,7 +92,7 @@ func newTestPostgresStreamBroker(tb testing.TB) (*PostgresStreamBroker, *centrif
 	require.NoError(tb, e.EnsureSchema(ctx))
 
 	handler := &testBrokerEventHandler{}
-	require.NoError(tb, e.RegisterBrokerEventHandler(handler))
+	require.NoError(tb, e.RegisterEventHandler(handler))
 	require.NoError(tb, node.Run())
 
 	tb.Cleanup(func() {
@@ -454,10 +454,10 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "outbox workers not ready: probe not delivered")
 
 	info := &centrifuge.ClientInfo{ClientID: "client-1", UserID: "user-1"}
-	res, err := pm.AddPresence(channel, info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	res, err := pm.AddPresence(channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
 	require.NoError(t, err)
 	require.True(t, res.Joined)
-	res, err = pm.AddPresence(channel, info.ClientID, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	res, err = pm.AddPresence(channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
 	require.NoError(t, err)
 	require.False(t, res.Joined)
 	p, err := pm.Presence(channel, centrifuge.PresenceOptions{})
@@ -645,7 +645,7 @@ func TestPostgresStreamBroker_TablePrefixCustom(t *testing.T) {
 		_ = node.Shutdown(ctx)
 	})
 
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{}))
 	require.NoError(t, node.Run())
 
 	channel := "test_custom_prefix"
@@ -981,7 +981,7 @@ func TestPostgresStreamBroker_RedisFanout(t *testing.T) {
 	require.NoError(t, e.EnsureSchema(ctx))
 
 	handler := &testBrokerEventHandler{}
-	require.NoError(t, e.RegisterBrokerEventHandler(handler))
+	require.NoError(t, e.RegisterEventHandler(handler))
 	require.NoError(t, node.Run())
 
 	t.Cleanup(func() {
@@ -1135,7 +1135,7 @@ func TestPostgresStreamBroker_PartitionRetention_RetentionZero_NeverDrops(t *tes
 	ctx := context.Background()
 	require.NoError(t, e.EnsureSchema(ctx))
 
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{}))
 	require.NoError(t, node.Run())
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
@@ -1215,7 +1215,7 @@ func TestPostgresStreamBroker_UseNotify_WakesIdleWorker(t *testing.T) {
 			return nil
 		},
 	}
-	require.NoError(t, e.RegisterBrokerEventHandler(handler))
+	require.NoError(t, e.RegisterEventHandler(handler))
 	require.NoError(t, node.Run())
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
@@ -1380,7 +1380,7 @@ func TestPostgresStreamBroker_HistoryMetaTTL_NodeConfigFallback(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, e.EnsureSchema(ctx))
 
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{}))
 	require.NoError(t, node.Run())
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
@@ -1440,7 +1440,7 @@ func TestPostgresStreamBroker_PublishCleanupRace(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, e.EnsureSchema(ctx))
 
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{}))
 	require.NoError(t, node.Run())
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
@@ -1770,7 +1770,7 @@ func TestPostgresStreamBroker_DeltaDelivery(t *testing.T) {
 				delivered <- d
 				return nil
 			}}
-			require.NoError(t, e.RegisterBrokerEventHandler(handler))
+			require.NoError(t, e.RegisterEventHandler(handler))
 			require.NoError(t, node.Run())
 			t.Cleanup(func() {
 				_ = e.Close(context.Background())

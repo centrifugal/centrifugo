@@ -40,8 +40,8 @@ func (m *PresenceManager) Subscribe(_ ...string) error { return nil }
 func (m *PresenceManager) Unsubscribe(_ ...string) error { return nil }
 
 // AddPresence - see centrifuge.PresenceManager.
-func (m *PresenceManager) AddPresence(ch string, clientID string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
-	return m.memory.AddPresence(ch, clientID, info, opts)
+func (m *PresenceManager) AddPresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
+	return m.memory.AddPresence(ch, info, opts)
 }
 
 // RemovePresence - see centrifuge.PresenceManager.

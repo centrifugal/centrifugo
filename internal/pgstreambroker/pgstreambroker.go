@@ -358,7 +358,7 @@ type PostgresStreamBroker struct {
 	notifyCh        chan struct{}
 	sampler         *metricsSampler
 	emptyMeta       *pgemptymeta.Lazy
-	// wg tracks the goroutines started by RegisterBrokerEventHandler.
+	// wg tracks the goroutines started by RegisterEventHandler.
 	wg sync.WaitGroup
 
 	// notifyListenerReady flips true after the LISTEN command succeeds on
@@ -375,14 +375,14 @@ type PostgresStreamBroker struct {
 	// acquisition and the snapshot would be observed by InitCursor and
 	// skipped. Only the LockWorker path sets this; left as nil for the
 	// non-fan-out Worker path (which uses a pre-init cursor synchronously
-	// in RegisterBrokerEventHandler and so doesn't have this race).
+	// in RegisterEventHandler and so doesn't have this race).
 	workersInitialized []atomic.Bool
 }
 
 var _ centrifuge.Broker = (*PostgresStreamBroker)(nil)
 
 // NewPostgresStreamBroker constructs a new PostgresStreamBroker. Call EnsureSchema
-// after construction and then RegisterBrokerEventHandler.
+// after construction and then RegisterEventHandler.
 func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig) (*PostgresStreamBroker, error) {
 	conf.setDefaults()
 
@@ -563,8 +563,8 @@ func (e *PostgresStreamBroker) goWorker(f func()) {
 	}()
 }
 
-// RegisterBrokerEventHandler registers the event handler and starts background workers.
-func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEventHandler) error {
+// RegisterEventHandler registers the event handler and starts background workers.
+func (e *PostgresStreamBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler) error {
 	e.eventHandler = h
 
 	if e.running.Swap(true) {
@@ -572,7 +572,7 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	}
 
 	// Pre-initialize the outbox cursor before launching worker goroutines so
-	// that any message published after RegisterBrokerEventHandler returns is
+	// that any message published after RegisterEventHandler returns is
 	// guaranteed to be delivered. Without this, a goroutine scheduled late
 	// could call initOutboxCursor after a message was already inserted, see
 	// that ID as MAX(id), and silently skip it.
@@ -587,7 +587,7 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	}
 
 	if e.conf.Broker != nil {
-		if err := e.conf.Broker.RegisterBrokerEventHandler(h); err != nil {
+		if err := e.conf.Broker.RegisterEventHandler(h); err != nil {
 			return fmt.Errorf("postgres stream broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {

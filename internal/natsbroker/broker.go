@@ -145,7 +145,7 @@ func (b *NatsBroker) RegisterControlEventHandler(h centrifuge.ControlEventHandle
 	return nil
 }
 
-func (b *NatsBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEventHandler) error {
+func (b *NatsBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler) error {
 	b.eventHandler = h
 	err := b.initConnection()
 	if err != nil {
