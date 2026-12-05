@@ -1090,11 +1090,11 @@ message PresenceResult {
     // page, and without limit in the request. Opaque: pass it as is.
     string next_cursor = 2;
     // entries are the clients of an ordered request, in order.
-    repeated OrderedPresenceEntry entries = 3;
+    repeated .centrifugal.centrifugo.api.PresenceEntry entries = 3;
 }
 
-// OrderedPresenceEntry is a client of an ordered presence request.
-message OrderedPresenceEntry {
+// PresenceEntry is a client of an ordered presence request.
+message PresenceEntry {
     // info is information about the client.
     ClientInfo info = 1;
     // joined_at is the join time, Unix milliseconds. Clients which joined in

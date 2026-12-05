@@ -2705,7 +2705,7 @@ type PresenceResult struct {
 	// page, and without limit in the request. Opaque: pass it as is.
 	NextCursor string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	// entries are the clients of an ordered request, in order.
-	Entries       []*OrderedPresenceEntry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
+	Entries       []*PresenceEntry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2754,15 +2754,15 @@ func (x *PresenceResult) GetNextCursor() string {
 	return ""
 }
 
-func (x *PresenceResult) GetEntries() []*OrderedPresenceEntry {
+func (x *PresenceResult) GetEntries() []*PresenceEntry {
 	if x != nil {
 		return x.Entries
 	}
 	return nil
 }
 
-// OrderedPresenceEntry is a client of an ordered presence request.
-type OrderedPresenceEntry struct {
+// PresenceEntry is a client of an ordered presence request.
+type PresenceEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// info is information about the client.
 	Info *ClientInfo `protobuf:"bytes,1,opt,name=info,proto3" json:"info,omitempty"`
@@ -2773,20 +2773,20 @@ type OrderedPresenceEntry struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *OrderedPresenceEntry) Reset() {
-	*x = OrderedPresenceEntry{}
+func (x *PresenceEntry) Reset() {
+	*x = PresenceEntry{}
 	mi := &file_api_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *OrderedPresenceEntry) String() string {
+func (x *PresenceEntry) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*OrderedPresenceEntry) ProtoMessage() {}
+func (*PresenceEntry) ProtoMessage() {}
 
-func (x *OrderedPresenceEntry) ProtoReflect() protoreflect.Message {
+func (x *PresenceEntry) ProtoReflect() protoreflect.Message {
 	mi := &file_api_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2798,19 +2798,19 @@ func (x *OrderedPresenceEntry) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use OrderedPresenceEntry.ProtoReflect.Descriptor instead.
-func (*OrderedPresenceEntry) Descriptor() ([]byte, []int) {
+// Deprecated: Use PresenceEntry.ProtoReflect.Descriptor instead.
+func (*PresenceEntry) Descriptor() ([]byte, []int) {
 	return file_api_proto_rawDescGZIP(), []int{29}
 }
 
-func (x *OrderedPresenceEntry) GetInfo() *ClientInfo {
+func (x *PresenceEntry) GetInfo() *ClientInfo {
 	if x != nil {
 		return x.Info
 	}
 	return nil
 }
 
-func (x *OrderedPresenceEntry) GetJoinedAt() int64 {
+func (x *PresenceEntry) GetJoinedAt() int64 {
 	if x != nil {
 		return x.JoinedAt
 	}
@@ -11328,16 +11328,16 @@ const file_api_proto_rawDesc = "" +
 	"\x04user\x18\x01 \x01(\tR\x04user\x12\x16\n" +
 	"\x06client\x18\x02 \x01(\tR\x06client\x12\x1b\n" +
 	"\tconn_info\x18\x03 \x01(\fR\bconnInfo\x12\x1b\n" +
-	"\tchan_info\x18\x04 \x01(\fR\bchanInfo\"\xb8\x02\n" +
+	"\tchan_info\x18\x04 \x01(\fR\bchanInfo\"\xb1\x02\n" +
 	"\x0ePresenceResult\x12T\n" +
 	"\bpresence\x18\x01 \x03(\v28.centrifugal.centrifugo.api.PresenceResult.PresenceEntryR\bpresence\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\x12J\n" +
-	"\aentries\x18\x03 \x03(\v20.centrifugal.centrifugo.api.OrderedPresenceEntryR\aentries\x1ac\n" +
+	"nextCursor\x12C\n" +
+	"\aentries\x18\x03 \x03(\v2).centrifugal.centrifugo.api.PresenceEntryR\aentries\x1ac\n" +
 	"\rPresenceEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12<\n" +
-	"\x05value\x18\x02 \x01(\v2&.centrifugal.centrifugo.api.ClientInfoR\x05value:\x028\x01\"o\n" +
-	"\x14OrderedPresenceEntry\x12:\n" +
+	"\x05value\x18\x02 \x01(\v2&.centrifugal.centrifugo.api.ClientInfoR\x05value:\x028\x01\"h\n" +
+	"\rPresenceEntry\x12:\n" +
 	"\x04info\x18\x01 \x01(\v2&.centrifugal.centrifugo.api.ClientInfoR\x04info\x12\x1b\n" +
 	"\tjoined_at\x18\x02 \x01(\x03R\bjoinedAt\"0\n" +
 	"\x14PresenceStatsRequest\x12\x18\n" +
@@ -12000,7 +12000,7 @@ var file_api_proto_goTypes = []any{
 	(*PresenceResponse)(nil),             // 26: centrifugal.centrifugo.api.PresenceResponse
 	(*ClientInfo)(nil),                   // 27: centrifugal.centrifugo.api.ClientInfo
 	(*PresenceResult)(nil),               // 28: centrifugal.centrifugo.api.PresenceResult
-	(*OrderedPresenceEntry)(nil),         // 29: centrifugal.centrifugo.api.OrderedPresenceEntry
+	(*PresenceEntry)(nil),                // 29: centrifugal.centrifugo.api.PresenceEntry
 	(*PresenceStatsRequest)(nil),         // 30: centrifugal.centrifugo.api.PresenceStatsRequest
 	(*PresenceStatsResponse)(nil),        // 31: centrifugal.centrifugo.api.PresenceStatsResponse
 	(*PresenceStatsResult)(nil),          // 32: centrifugal.centrifugo.api.PresenceStatsResult
@@ -12265,8 +12265,8 @@ var file_api_proto_depIdxs = []int32{
 	1,   // 106: centrifugal.centrifugo.api.PresenceResponse.error:type_name -> centrifugal.centrifugo.api.Error
 	28,  // 107: centrifugal.centrifugo.api.PresenceResponse.result:type_name -> centrifugal.centrifugo.api.PresenceResult
 	166, // 108: centrifugal.centrifugo.api.PresenceResult.presence:type_name -> centrifugal.centrifugo.api.PresenceResult.PresenceEntry
-	29,  // 109: centrifugal.centrifugo.api.PresenceResult.entries:type_name -> centrifugal.centrifugo.api.OrderedPresenceEntry
-	27,  // 110: centrifugal.centrifugo.api.OrderedPresenceEntry.info:type_name -> centrifugal.centrifugo.api.ClientInfo
+	29,  // 109: centrifugal.centrifugo.api.PresenceResult.entries:type_name -> centrifugal.centrifugo.api.PresenceEntry
+	27,  // 110: centrifugal.centrifugo.api.PresenceEntry.info:type_name -> centrifugal.centrifugo.api.ClientInfo
 	1,   // 111: centrifugal.centrifugo.api.PresenceStatsResponse.error:type_name -> centrifugal.centrifugo.api.Error
 	32,  // 112: centrifugal.centrifugo.api.PresenceStatsResponse.result:type_name -> centrifugal.centrifugo.api.PresenceStatsResult
 	33,  // 113: centrifugal.centrifugo.api.HistoryRequest.since:type_name -> centrifugal.centrifugo.api.StreamPosition

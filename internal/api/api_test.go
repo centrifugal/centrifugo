@@ -571,7 +571,7 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	}
 	api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
 
-	ids := func(entries []*OrderedPresenceEntry) []string {
+	ids := func(entries []*PresenceEntry) []string {
 		var r []string
 		for _, e := range entries {
 			require.Positive(t, e.JoinedAt)

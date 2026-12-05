@@ -3615,20 +3615,6 @@
       },
       "description": "NodeResult is information about a Centrifugo node."
     },
-    "OrderedPresenceEntry": {
-      "type": "object",
-      "properties": {
-        "info": {
-          "$ref": "#/definitions/ClientInfo",
-          "description": "info is information about the client."
-        },
-        "joined_at": {
-          "type": "integer",
-          "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
-        }
-      },
-      "description": "OrderedPresenceEntry is a client of an ordered presence request."
-    },
     "PresenceRequest": {
       "type": "object",
       "properties": {
@@ -3688,7 +3674,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "$ref": "#/definitions/OrderedPresenceEntry"
+            "$ref": "#/definitions/api.PresenceEntry"
           },
           "description": "entries are the clients of an ordered request, in order."
         }
@@ -4897,6 +4883,20 @@
         }
       },
       "description": "Disconnect describes the code and reason clients are disconnected with."
+    },
+    "api.PresenceEntry": {
+      "type": "object",
+      "properties": {
+        "info": {
+          "$ref": "#/definitions/ClientInfo",
+          "description": "info is information about the client."
+        },
+        "joined_at": {
+          "type": "integer",
+          "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
+        }
+      },
+      "description": "PresenceEntry is a client of an ordered presence request."
     }
   },
   "securityDefinitions": {

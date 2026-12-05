@@ -638,11 +638,11 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 	// An ordered read keeps its order in entries, others are keyed by client
 	// ID in presence, as before ordered reads.
 	var apiPresence map[string]*ClientInfo
-	var entries []*OrderedPresenceEntry
+	var entries []*PresenceEntry
 	if cmd.Ordered {
-		entries = make([]*OrderedPresenceEntry, len(presence.Entries))
+		entries = make([]*PresenceEntry, len(presence.Entries))
 		for i, e := range presence.Entries {
-			entries[i] = &OrderedPresenceEntry{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
+			entries[i] = &PresenceEntry{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
 		}
 	} else {
 		apiPresence = make(map[string]*ClientInfo, len(presence.Entries))
