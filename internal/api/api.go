@@ -623,7 +623,7 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 		return resp
 	}
 
-	presence, err := h.node.PresenceWithOptions(ch, centrifuge.PresenceOptions{
+	presence, err := h.node.Presence(ch, centrifuge.PresenceOptions{
 		Cursor: cmd.Cursor,
 		Limit:  int(cmd.Limit),
 	})
