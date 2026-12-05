@@ -3624,7 +3624,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "cursor is the pagination cursor: next_cursor of the previous page,\nempty for the first page. Ignored without limit."
+          "description": "cursor is the pagination cursor: next_cursor of the previous page,\nempty for the first page. Ignored without limit. Opaque: pass it as\nreceived, never build or change it; its format may change."
         },
         "limit": {
           "type": "integer",
@@ -3660,7 +3660,7 @@
         },
         "next_cursor": {
           "type": "string",
-          "description": "next_cursor is the cursor of the next page. Empty if there is no next\npage, and without limit in the request."
+          "description": "next_cursor is the cursor of the next page. Empty if there is no next\npage, and without limit in the request. Opaque: pass it as is."
         }
       },
       "description": "PresenceResult is the result of a presence call."

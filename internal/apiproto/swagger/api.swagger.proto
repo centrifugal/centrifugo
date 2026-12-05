@@ -1043,7 +1043,8 @@ message PresenceRequest {
     // channel is the name of the channel. Required.
     string channel = 1;
     // cursor is the pagination cursor: next_cursor of the previous page,
-    // empty for the first page. Ignored without limit.
+    // empty for the first page. Ignored without limit. Opaque: pass it as
+    // received, never build or change it; its format may change.
     string cursor = 2;
     // limit is the approximate number of clients per page. 0 (default)
     // returns all clients at once, without paging. Pages may have more or
@@ -1076,7 +1077,7 @@ message PresenceResult {
     // presence maps client ID to information about the client.
     map<string, ClientInfo> presence = 1;
     // next_cursor is the cursor of the next page. Empty if there is no next
-    // page, and without limit in the request.
+    // page, and without limit in the request. Opaque: pass it as is.
     string next_cursor = 2;
 }
 

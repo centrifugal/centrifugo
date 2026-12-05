@@ -2482,7 +2482,8 @@ type PresenceRequest struct {
 	// channel is the name of the channel. Required.
 	Channel string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
 	// cursor is the pagination cursor: next_cursor of the previous page,
-	// empty for the first page. Ignored without limit.
+	// empty for the first page. Ignored without limit. Opaque: pass it as
+	// received, never build or change it; its format may change.
 	Cursor string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	// limit is the approximate number of clients per page. 0 (default)
 	// returns all clients at once, without paging. Pages may have more or
@@ -2677,7 +2678,7 @@ type PresenceResult struct {
 	// presence maps client ID to information about the client.
 	Presence map[string]*ClientInfo `protobuf:"bytes,1,rep,name=presence,proto3" json:"presence" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// next_cursor is the cursor of the next page. Empty if there is no next
-	// page, and without limit in the request.
+	// page, and without limit in the request. Opaque: pass it as is.
 	NextCursor    string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
