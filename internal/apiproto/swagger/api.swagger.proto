@@ -1093,8 +1093,7 @@ message PresenceResult {
     repeated OrderedPresenceEntry entries = 3;
 }
 
-// OrderedPresenceEntry is a client of an ordered presence request (named so
-// as PresenceEntry is the map entry type of PresenceResult.presence).
+// OrderedPresenceEntry is a client of an ordered presence request.
 message OrderedPresenceEntry {
     // info is information about the client.
     ClientInfo info = 1;

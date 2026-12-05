@@ -2761,8 +2761,7 @@ func (x *PresenceResult) GetEntries() []*OrderedPresenceEntry {
 	return nil
 }
 
-// OrderedPresenceEntry is a client of an ordered presence request (named so
-// as PresenceEntry is the map entry type of PresenceResult.presence).
+// OrderedPresenceEntry is a client of an ordered presence request.
 type OrderedPresenceEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// info is information about the client.

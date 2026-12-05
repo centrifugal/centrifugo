@@ -3627,7 +3627,7 @@
           "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
         }
       },
-      "description": "OrderedPresenceEntry is a client of an ordered presence request (named so\nas PresenceEntry is the map entry type of PresenceResult.presence)."
+      "description": "OrderedPresenceEntry is a client of an ordered presence request."
     },
     "PresenceRequest": {
       "type": "object",
