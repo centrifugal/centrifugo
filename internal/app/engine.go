@@ -266,17 +266,14 @@ func memoryPresenceManagerConfig(ordered func(string) bool) (*centrifuge.MemoryP
 // on or off. Turned on for a channel with members, they get a join time at
 // their next presence update.
 func orderedPresenceCheck(cfgContainer *config.Container) func(string) bool {
-	return func(channel string) bool {
-		chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
-		return err == nil && ok && chOpts.PresenceOrdered
-	}
+	return cfgContainer.PresenceOrdered
 }
 
 // redisOrderedPresence is the ordered presence of a Redis presence manager:
 // refused at start where it is not available and the config has it.
 func redisOrderedPresence(cfgContainer *config.Container) confighelpers.OrderedPresence {
 	return confighelpers.OrderedPresence{
-		Check:      orderedPresenceCheck(cfgContainer),
+		Check:      cfgContainer.PresenceOrdered,
 		Configured: cfgContainer.Config().HasPresenceOrdered(),
 	}
 }
