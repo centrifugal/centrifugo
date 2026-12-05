@@ -95,7 +95,7 @@ func (c *connection) run() {
 	}
 	log.Debug().Str("connection_id", c.id).Str("remote_addr", c.remoteAddr).Msg("raw device connection established")
 	for {
-		_ = c.ws.SetReadDeadline(time.Now().Add(c.cfg.ReadTimeout))
+		_ = c.ws.SetReadDeadline(time.Now().Add(c.effectiveReadDeadline()))
 		messageType, data, err := c.ws.ReadMessage()
 		if err != nil {
 			c.close(readCloseReason(err))
@@ -484,6 +484,32 @@ func (c *connection) armPongTimer() {
 	c.timerMu.Unlock()
 }
 
+// effectiveReadDeadline returns a duration suitable for SetReadDeadline on
+// the underlying WebSocket. It ensures the IdleTimeout timer gets a chance to
+// fire first instead of being trumped by a shorter ReadTimeout.
+//
+// When PingInterval is enabled, the deadline covers one full ping cycle so the
+// pong handler can reset it. When ping is disabled, the deadline is at least
+// IdleTimeout + grace — any read failure (e.g. the peer died mid-idle) still
+// breaks the read loop, but a merely silent idle connection falls through to
+// the IdleTimeout timer as intended. ReadTimeout is always respected if it is
+// larger than the computed floor.
+func (c *connection) effectiveReadDeadline() time.Duration {
+	const grace = 10 * time.Second
+	if c.cfg.PingInterval > 0 {
+		pingBased := c.cfg.PingInterval + c.cfg.PongTimeout + 5*time.Second
+		if pingBased > c.cfg.ReadTimeout {
+			return pingBased
+		}
+		return c.cfg.ReadTimeout
+	}
+	idleBased := c.cfg.IdleTimeout + grace
+	if idleBased > c.cfg.ReadTimeout {
+		return idleBased
+	}
+	return c.cfg.ReadTimeout
+}
+
 // handlePong runs in the reader goroutine when a pong frame arrives. It clears
 // the pending pong deadline and extends both the read deadline and the idle
 // timer so a responsive peer is not closed by read/idle timeouts.
@@ -494,7 +520,7 @@ func (c *connection) handlePong() {
 		c.pongTimer = nil
 	}
 	c.timerMu.Unlock()
-	_ = c.ws.SetReadDeadline(time.Now().Add(c.cfg.ReadTimeout))
+	_ = c.ws.SetReadDeadline(time.Now().Add(c.effectiveReadDeadline()))
 	c.touchIdle()
 }
 
