@@ -571,7 +571,7 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	}
 	api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
 
-	ids := func(entries []*PresenceEntry) []string {
+	ids := func(entries []*PresenceItem) []string {
 		var r []string
 		for _, e := range entries {
 			require.Positive(t, e.JoinedAt)
@@ -582,7 +582,7 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	resp := api.Presence(context.Background(), &PresenceRequest{Channel: ch, Ordered: true})
 	require.Nil(t, resp.Error)
 	require.Empty(t, resp.Result.Presence)
-	require.Equal(t, order, ids(resp.Result.Entries))
+	require.Equal(t, order, ids(resp.Result.Items))
 	require.Empty(t, resp.Result.NextCursor)
 
 	for _, reverse := range []bool{false, true} {
@@ -596,8 +596,8 @@ func TestPresenceAPIOrdered(t *testing.T) {
 		for {
 			resp = api.Presence(context.Background(), &PresenceRequest{Channel: ch, Ordered: true, Reverse: reverse, Limit: 2, Cursor: cursor})
 			require.Nil(t, resp.Error)
-			got = append(got, ids(resp.Result.Entries)...)
-			sizes = append(sizes, len(resp.Result.Entries))
+			got = append(got, ids(resp.Result.Items)...)
+			sizes = append(sizes, len(resp.Result.Items))
 			if resp.Result.NextCursor == "" {
 				break
 			}
@@ -611,7 +611,7 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	resp = api.Presence(context.Background(), &PresenceRequest{Channel: ch})
 	require.Nil(t, resp.Error)
 	require.Len(t, resp.Result.Presence, 5)
-	require.Empty(t, resp.Result.Entries)
+	require.Empty(t, resp.Result.Items)
 
 	resp = api.Presence(context.Background(), &PresenceRequest{Channel: "test", Ordered: true})
 	require.Equal(t, ErrorBadRequest, resp.Error, "a channel without presence_ordered")
@@ -626,7 +626,8 @@ func TestPresenceAPIOrdered(t *testing.T) {
 	require.Nil(t, resp.Error)
 	data, err := NewJSONResultEncoder().EncodePresence(resp.Result)
 	require.NoError(t, err)
-	require.Contains(t, string(data), `"entries":[{"info":{"user":"u","client":"a"},"joined_at":`)
+	require.Contains(t, string(data), `"presence":{}`)
+	require.Contains(t, string(data), `"items":[{"info":{"user":"u","client":"a"},"joined_at":`)
 	require.Contains(t, string(data), `"next_cursor":"`)
 }
 

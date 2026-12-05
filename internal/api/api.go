@@ -635,18 +635,19 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 		return resp
 	}
 
-	// An ordered read keeps its order in entries, others are keyed by client
-	// ID in presence, as before ordered reads.
-	var apiPresence map[string]*ClientInfo
-	var entries []*PresenceEntry
+	// An ordered read keeps its order in items, others are keyed by client
+	// ID in presence, as before ordered reads. presence is never null: it
+	// is a required field.
+	var items []*PresenceItem
 	if cmd.Ordered {
-		entries = make([]*PresenceEntry, len(presence.Entries))
-		for i, e := range presence.Entries {
-			entries[i] = &PresenceEntry{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
+		items = make([]*PresenceItem, len(presence.Items))
+		for i, e := range presence.Items {
+			items[i] = &PresenceItem{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
 		}
-	} else {
-		apiPresence = make(map[string]*ClientInfo, len(presence.Entries))
-		for _, e := range presence.Entries {
+	}
+	apiPresence := make(map[string]*ClientInfo, len(presence.Items)-len(items))
+	if !cmd.Ordered {
+		for _, e := range presence.Items {
 			apiPresence[e.Info.ClientID] = apiClientInfo(e.Info)
 		}
 	}
@@ -654,7 +655,7 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 	resp.Result = &PresenceResult{
 		Presence:   apiPresence,
 		NextCursor: presence.Cursor,
-		Entries:    entries,
+		Items:      items,
 	}
 	return resp
 }

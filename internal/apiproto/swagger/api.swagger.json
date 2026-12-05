@@ -3615,6 +3615,20 @@
       },
       "description": "NodeResult is information about a Centrifugo node."
     },
+    "PresenceItem": {
+      "type": "object",
+      "properties": {
+        "info": {
+          "$ref": "#/definitions/ClientInfo",
+          "description": "info is information about the client."
+        },
+        "joined_at": {
+          "type": "integer",
+          "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
+        }
+      },
+      "description": "PresenceItem is a client of an ordered presence request."
+    },
     "PresenceRequest": {
       "type": "object",
       "properties": {
@@ -3633,7 +3647,7 @@
         },
         "ordered": {
           "type": "boolean",
-          "description": "ordered returns clients ordered by join time, oldest first, in\nentries (presence stays empty). Only for channels with\npresence_ordered, a bad request otherwise. Pages are exact, without\nduplicates, and stable while clients join and leave: a client present\nduring the whole paging is returned exactly once."
+          "description": "ordered returns clients ordered by join time, oldest first, in\nitems (presence stays empty). Only for channels with\npresence_ordered, a bad request otherwise. Pages are exact, without\nduplicates, and stable while clients join and leave: a client present\nduring the whole paging is returned exactly once."
         },
         "reverse": {
           "type": "boolean",
@@ -3670,13 +3684,13 @@
           "type": "string",
           "description": "next_cursor is the cursor of the next page. Empty if there is no next\npage, and without limit in the request. Opaque: pass it as is."
         },
-        "entries": {
+        "items": {
           "type": "array",
           "items": {
             "type": "object",
-            "$ref": "#/definitions/api.PresenceEntry"
+            "$ref": "#/definitions/PresenceItem"
           },
-          "description": "entries are the clients of an ordered request, in order."
+          "description": "items are the clients of an ordered request, in order."
         }
       },
       "description": "PresenceResult is the result of a presence call."
@@ -4883,20 +4897,6 @@
         }
       },
       "description": "Disconnect describes the code and reason clients are disconnected with."
-    },
-    "api.PresenceEntry": {
-      "type": "object",
-      "properties": {
-        "info": {
-          "$ref": "#/definitions/ClientInfo",
-          "description": "info is information about the client."
-        },
-        "joined_at": {
-          "type": "integer",
-          "description": "joined_at is the join time, Unix milliseconds. Clients which joined in\nthe same millisecond are ordered by client ID."
-        }
-      },
-      "description": "PresenceEntry is a client of an ordered presence request."
     }
   },
   "securityDefinitions": {

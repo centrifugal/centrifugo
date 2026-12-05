@@ -20,8 +20,8 @@ func TestPresenceManagerOrdered(t *testing.T) {
 	}
 	res, err := pm.Presence("ordered", centrifuge.PresenceOptions{Ordered: true})
 	require.NoError(t, err)
-	require.Len(t, res.Entries, 1)
-	require.Equal(t, "c1", res.Entries[0].Info.ClientID)
+	require.Len(t, res.Items, 1)
+	require.Equal(t, "c1", res.Items[0].Info.ClientID)
 	_, err = pm.Presence("plain", centrifuge.PresenceOptions{Ordered: true})
 	require.ErrorIs(t, err, centrifuge.ErrorBadRequest)
 }

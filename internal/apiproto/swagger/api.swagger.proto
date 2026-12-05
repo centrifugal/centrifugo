@@ -1053,7 +1053,7 @@ message PresenceRequest {
     // skipped many expired entries).
     int32 limit = 3;
     // ordered returns clients ordered by join time, oldest first, in
-    // entries (presence stays empty). Only for channels with
+    // items (presence stays empty). Only for channels with
     // presence_ordered, a bad request otherwise. Pages are exact, without
     // duplicates, and stable while clients join and leave: a client present
     // during the whole paging is returned exactly once.
@@ -1089,12 +1089,12 @@ message PresenceResult {
     // next_cursor is the cursor of the next page. Empty if there is no next
     // page, and without limit in the request. Opaque: pass it as is.
     string next_cursor = 2;
-    // entries are the clients of an ordered request, in order.
-    repeated .centrifugal.centrifugo.api.PresenceEntry entries = 3;
+    // items are the clients of an ordered request, in order.
+    repeated PresenceItem items = 3;
 }
 
-// PresenceEntry is a client of an ordered presence request.
-message PresenceEntry {
+// PresenceItem is a client of an ordered presence request.
+message PresenceItem {
     // info is information about the client.
     ClientInfo info = 1;
     // joined_at is the join time, Unix milliseconds. Clients which joined in
