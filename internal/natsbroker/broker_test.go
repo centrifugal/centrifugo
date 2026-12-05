@@ -36,7 +36,7 @@ func BenchmarkNatsEnginePublish(b *testing.B) {
 	rawData := []byte(`{"bench": true}`)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := broker.Publish("channel", rawData, centrifuge.PublishOptions{})
+		_, err := broker.Publish(context.Background(), "channel", rawData, centrifuge.PublishOptions{})
 		if err != nil {
 			panic(err)
 		}
@@ -50,7 +50,7 @@ func BenchmarkNatsEnginePublishParallel(b *testing.B) {
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			_, err := broker.Publish("channel", rawData, centrifuge.PublishOptions{})
+			_, err := broker.Publish(context.Background(), "channel", rawData, centrifuge.PublishOptions{})
 			if err != nil {
 				panic(err)
 			}
@@ -200,14 +200,14 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 				require.NoError(t, err)
 				if tt.TestJoinLeave {
 					info := &centrifuge.ClientInfo{ClientID: "c" + strconv.Itoa(i)}
-					res, err := pm2.AddPresence("test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
+					res, err := pm2.AddPresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
 					require.True(t, res.Joined)
 					// A presence update of a present client publishes nothing.
-					res, err = pm2.AddPresence("test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
+					res, err = pm2.AddPresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
 					require.False(t, res.Joined)
-					rres, err := pm2.RemovePresence("test."+strconv.Itoa(i), info, centrifuge.RemovePresenceOptions{EmitLeave: true})
+					rres, err := pm2.RemovePresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.RemovePresenceOptions{EmitLeave: true})
 					require.NoError(t, err)
 					require.True(t, rres.Left)
 				}

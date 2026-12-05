@@ -67,7 +67,7 @@ func BenchmarkPostgresStreamBroker_Publish(b *testing.B) {
 		for pb.Next() {
 			i := atomic.AddInt64(&counter, 1)
 			ch := fmt.Sprintf("bench_publish_%d", i%1000)
-			_, err := e.Publish(ch, data, centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), ch, data, centrifuge.PublishOptions{
 				HistoryTTL:  10 * time.Minute,
 				HistorySize: 1000,
 			})
@@ -120,7 +120,7 @@ func BenchmarkPostgresStreamBroker_OutboxLatency(b *testing.B) {
 		// the publish time before processing the outbox row.
 		mu.Lock()
 		now := time.Now()
-		res, err := e.Publish(channel, data, centrifuge.PublishOptions{
+		res, err := e.Publish(context.Background(), channel, data, centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 10000,
 		})

@@ -103,29 +103,29 @@ func (m *PresenceManager) handleMessage(msg *nats.Msg) {
 
 // AddPresence - see centrifuge.PresenceManager. The join, if any, goes out
 // over Nats through natsPresencePublisher.
-func (m *PresenceManager) AddPresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
+func (m *PresenceManager) AddPresence(ctx context.Context, ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
 	if m.broker.config.RawMode.Enabled {
 		opts.EmitJoin = false
 	}
-	return m.memory.AddPresence(ch, info, opts)
+	return m.memory.AddPresence(ctx, ch, info, opts)
 }
 
 // RemovePresence - see centrifuge.PresenceManager.
-func (m *PresenceManager) RemovePresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.RemovePresenceOptions) (centrifuge.RemovePresenceResult, error) {
+func (m *PresenceManager) RemovePresence(ctx context.Context, ch string, info *centrifuge.ClientInfo, opts centrifuge.RemovePresenceOptions) (centrifuge.RemovePresenceResult, error) {
 	if m.broker.config.RawMode.Enabled {
 		opts.EmitLeave = false
 	}
-	return m.memory.RemovePresence(ch, info, opts)
+	return m.memory.RemovePresence(ctx, ch, info, opts)
 }
 
 // Presence - see centrifuge.PresenceManager.
-func (m *PresenceManager) Presence(ch string, opts centrifuge.PresenceOptions) (centrifuge.PresenceResult, error) {
-	return m.memory.Presence(ch, opts)
+func (m *PresenceManager) Presence(ctx context.Context, ch string, opts centrifuge.PresenceOptions) (centrifuge.PresenceResult, error) {
+	return m.memory.Presence(ctx, ch, opts)
 }
 
 // PresenceStats - see centrifuge.PresenceManager.
-func (m *PresenceManager) PresenceStats(ch string) (centrifuge.PresenceStats, error) {
-	return m.memory.PresenceStats(ch)
+func (m *PresenceManager) PresenceStats(ctx context.Context, ch string) (centrifuge.PresenceStats, error) {
+	return m.memory.PresenceStats(ctx, ch)
 }
 
 // Close unsubscribes the presence subjects (the connection is the broker's).

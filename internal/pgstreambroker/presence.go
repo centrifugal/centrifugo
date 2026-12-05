@@ -1,6 +1,8 @@
 package pgstreambroker
 
 import (
+	"context"
+
 	"github.com/centrifugal/centrifuge"
 )
 
@@ -40,23 +42,23 @@ func (m *PresenceManager) Subscribe(_ ...string) error { return nil }
 func (m *PresenceManager) Unsubscribe(_ ...string) error { return nil }
 
 // AddPresence - see centrifuge.PresenceManager.
-func (m *PresenceManager) AddPresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
-	return m.memory.AddPresence(ch, info, opts)
+func (m *PresenceManager) AddPresence(ctx context.Context, ch string, info *centrifuge.ClientInfo, opts centrifuge.AddPresenceOptions) (centrifuge.AddPresenceResult, error) {
+	return m.memory.AddPresence(ctx, ch, info, opts)
 }
 
 // RemovePresence - see centrifuge.PresenceManager.
-func (m *PresenceManager) RemovePresence(ch string, info *centrifuge.ClientInfo, opts centrifuge.RemovePresenceOptions) (centrifuge.RemovePresenceResult, error) {
-	return m.memory.RemovePresence(ch, info, opts)
+func (m *PresenceManager) RemovePresence(ctx context.Context, ch string, info *centrifuge.ClientInfo, opts centrifuge.RemovePresenceOptions) (centrifuge.RemovePresenceResult, error) {
+	return m.memory.RemovePresence(ctx, ch, info, opts)
 }
 
 // Presence - see centrifuge.PresenceManager.
-func (m *PresenceManager) Presence(ch string, opts centrifuge.PresenceOptions) (centrifuge.PresenceResult, error) {
-	return m.memory.Presence(ch, opts)
+func (m *PresenceManager) Presence(ctx context.Context, ch string, opts centrifuge.PresenceOptions) (centrifuge.PresenceResult, error) {
+	return m.memory.Presence(ctx, ch, opts)
 }
 
 // PresenceStats - see centrifuge.PresenceManager.
-func (m *PresenceManager) PresenceStats(ch string) (centrifuge.PresenceStats, error) {
-	return m.memory.PresenceStats(ch)
+func (m *PresenceManager) PresenceStats(ctx context.Context, ch string) (centrifuge.PresenceStats, error) {
+	return m.memory.PresenceStats(ctx, ch)
 }
 
 // outboxPresencePublisher writes the join/leave the memory manager decides

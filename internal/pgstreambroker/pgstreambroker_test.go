@@ -221,7 +221,7 @@ func TestPostgresStreamBroker_PublishAndHistory(t *testing.T) {
 	channel := "test_publish_history"
 	const n = 5
 	for i := 0; i < n; i++ {
-		res, err := e.Publish(channel, []byte(fmt.Sprintf(`{"i":%d}`, i)), centrifuge.PublishOptions{
+		res, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf(`{"i":%d}`, i)), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 10,
 		})
@@ -230,7 +230,7 @@ func TestPostgresStreamBroker_PublishAndHistory(t *testing.T) {
 		require.Equal(t, uint64(i+1), res.Offset)
 	}
 
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter:  centrifuge.HistoryFilter{Limit: 10},
 		MetaTTL: time.Hour,
 	})
@@ -262,7 +262,7 @@ func TestPostgresStreamBroker_PublishNoHistory(t *testing.T) {
 		return nil
 	}
 
-	res, err := e.Publish(channel, []byte("hello"), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte("hello"), centrifuge.PublishOptions{
 		HistoryTTL:  0,
 		HistorySize: 0,
 	})
@@ -284,7 +284,7 @@ func TestPostgresStreamBroker_Idempotency(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_idempotency"
-	res1, err := e.Publish(channel, []byte("first"), centrifuge.PublishOptions{
+	res1, err := e.Publish(context.Background(), channel, []byte("first"), centrifuge.PublishOptions{
 		HistoryTTL:     10 * time.Minute,
 		HistorySize:    10,
 		IdempotencyKey: "key-1",
@@ -292,7 +292,7 @@ func TestPostgresStreamBroker_Idempotency(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res1.Suppressed)
 
-	res2, err := e.Publish(channel, []byte("second"), centrifuge.PublishOptions{
+	res2, err := e.Publish(context.Background(), channel, []byte("second"), centrifuge.PublishOptions{
 		HistoryTTL:     10 * time.Minute,
 		HistorySize:    10,
 		IdempotencyKey: "key-1",
@@ -302,7 +302,7 @@ func TestPostgresStreamBroker_Idempotency(t *testing.T) {
 	require.Equal(t, centrifuge.SuppressReasonIdempotency, res2.SuppressReason)
 	require.Equal(t, res1.Offset, res2.Offset)
 
-	pubs, _, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, _, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -316,7 +316,7 @@ func TestPostgresStreamBroker_VersionSuppression(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_version"
-	res1, err := e.Publish(channel, []byte("v5"), centrifuge.PublishOptions{
+	res1, err := e.Publish(context.Background(), channel, []byte("v5"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		Version:     5,
@@ -325,7 +325,7 @@ func TestPostgresStreamBroker_VersionSuppression(t *testing.T) {
 	require.False(t, res1.Suppressed)
 
 	// Publishing with a lower version should be suppressed.
-	res2, err := e.Publish(channel, []byte("v3"), centrifuge.PublishOptions{
+	res2, err := e.Publish(context.Background(), channel, []byte("v3"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		Version:     3,
@@ -335,7 +335,7 @@ func TestPostgresStreamBroker_VersionSuppression(t *testing.T) {
 	require.Equal(t, centrifuge.SuppressReasonVersion, res2.SuppressReason)
 
 	// Publishing with a higher version should succeed.
-	res3, err := e.Publish(channel, []byte("v10"), centrifuge.PublishOptions{
+	res3, err := e.Publish(context.Background(), channel, []byte("v10"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		Version:     10,
@@ -355,7 +355,7 @@ func TestPostgresStreamBroker_HistorySizeClampOnRead(t *testing.T) {
 	const total = 20
 	const sizeLimit = 5
 	for i := 0; i < total; i++ {
-		_, err := e.Publish(channel, []byte(fmt.Sprintf(`{"i":%d}`, i)), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf(`{"i":%d}`, i)), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: sizeLimit,
 		})
@@ -364,7 +364,7 @@ func TestPostgresStreamBroker_HistorySizeClampOnRead(t *testing.T) {
 
 	// Forward query with NoLimit should return the LAST sizeLimit entries
 	// (offsets 16..20), not the first sizeLimit entries.
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: -1},
 	})
 	require.NoError(t, err)
@@ -374,7 +374,7 @@ func TestPostgresStreamBroker_HistorySizeClampOnRead(t *testing.T) {
 	require.Equal(t, uint64(total), pubs[sizeLimit-1].Offset)
 
 	// Reverse query with NoLimit should return the same window in reverse order.
-	pubs, _, err = e.History(channel, centrifuge.HistoryOptions{
+	pubs, _, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: -1, Reverse: true},
 	})
 	require.NoError(t, err)
@@ -392,16 +392,16 @@ func TestPostgresStreamBroker_RemoveHistory(t *testing.T) {
 
 	channel := "test_remove"
 	for i := 0; i < 3; i++ {
-		_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 10,
 		})
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, e.RemoveHistory(channel))
+	require.NoError(t, e.RemoveHistory(context.Background(), channel))
 
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -444,7 +444,7 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	require.NoError(t, pm.RegisterEventHandler(handler))
 
 	// Gate on probe delivery to ensure outbox workers have completed initCursor.
-	_, err = e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
+	_, err = e.Publish(context.Background(), channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -454,16 +454,16 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "outbox workers not ready: probe not delivered")
 
 	info := &centrifuge.ClientInfo{ClientID: "client-1", UserID: "user-1"}
-	res, err := pm.AddPresence(channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	res, err := pm.AddPresence(context.Background(), channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
 	require.NoError(t, err)
 	require.True(t, res.Joined)
-	res, err = pm.AddPresence(channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
+	res, err = pm.AddPresence(context.Background(), channel, info, centrifuge.AddPresenceOptions{EmitJoin: true})
 	require.NoError(t, err)
 	require.False(t, res.Joined)
-	p, err := pm.Presence(channel, centrifuge.PresenceOptions{})
+	p, err := pm.Presence(context.Background(), channel, centrifuge.PresenceOptions{})
 	require.NoError(t, err)
 	require.Len(t, p.Items, 1)
-	rres, err := pm.RemovePresence(channel, info, centrifuge.RemovePresenceOptions{EmitLeave: true})
+	rres, err := pm.RemovePresence(context.Background(), channel, info, centrifuge.RemovePresenceOptions{EmitLeave: true})
 	require.NoError(t, err)
 	require.True(t, rres.Left)
 
@@ -505,7 +505,7 @@ func TestPostgresStreamBroker_OutboxOrdering(t *testing.T) {
 	// Publish from a single goroutine — we want to verify offset ordering,
 	// not concurrent-publish behavior here.
 	for i := 0; i < total; i++ {
-		_, err := e.Publish(channel, []byte(fmt.Sprintf("%d", i)), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf("%d", i)), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 100,
 		})
@@ -533,7 +533,7 @@ func TestPostgresStreamBroker_HistoryOnNonExistentChannel(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_history_no_meta"
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -543,7 +543,7 @@ func TestPostgresStreamBroker_HistoryOnNonExistentChannel(t *testing.T) {
 	emptyEpoch := sp.Epoch
 
 	// First publish keeps the epoch handed out to readers of the empty channel.
-	res, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -551,7 +551,7 @@ func TestPostgresStreamBroker_HistoryOnNonExistentChannel(t *testing.T) {
 	require.Equal(t, emptyEpoch, res.Epoch)
 
 	// Subsequent History returns the epoch from the publish.
-	pubs, sp, err = e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -580,7 +580,7 @@ func TestPostgresStreamBroker_DefensiveClampMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			channel := "test_clamp_" + tc.name
-			_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 				HistoryTTL:     tc.historyTTL,
 				HistorySize:    10,
 				HistoryMetaTTL: tc.metaTTL,
@@ -649,14 +649,14 @@ func TestPostgresStreamBroker_TablePrefixCustom(t *testing.T) {
 	require.NoError(t, node.Run())
 
 	channel := "test_custom_prefix"
-	res, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), res.Offset)
 
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -674,7 +674,7 @@ func TestPostgresStreamBroker_VersionEpochReset(t *testing.T) {
 	channel := "test_version_epoch_reset"
 
 	// Publish with epoch=A and version=10.
-	res1, err := e.Publish(channel, []byte("a10"), centrifuge.PublishOptions{
+	res1, err := e.Publish(context.Background(), channel, []byte("a10"), centrifuge.PublishOptions{
 		HistoryTTL:   10 * time.Minute,
 		HistorySize:  10,
 		Version:      10,
@@ -684,7 +684,7 @@ func TestPostgresStreamBroker_VersionEpochReset(t *testing.T) {
 	require.False(t, res1.Suppressed)
 
 	// Publish with same epoch=A and lower version=5 → suppressed.
-	res2, err := e.Publish(channel, []byte("a5"), centrifuge.PublishOptions{
+	res2, err := e.Publish(context.Background(), channel, []byte("a5"), centrifuge.PublishOptions{
 		HistoryTTL:   10 * time.Minute,
 		HistorySize:  10,
 		Version:      5,
@@ -696,7 +696,7 @@ func TestPostgresStreamBroker_VersionEpochReset(t *testing.T) {
 
 	// Publish with NEW epoch=B and lower version=5 → NOT suppressed (new epoch
 	// resets the comparison).
-	res3, err := e.Publish(channel, []byte("b5"), centrifuge.PublishOptions{
+	res3, err := e.Publish(context.Background(), channel, []byte("b5"), centrifuge.PublishOptions{
 		HistoryTTL:   10 * time.Minute,
 		HistorySize:  10,
 		Version:      5,
@@ -714,14 +714,14 @@ func TestPostgresStreamBroker_HistoryTTLExpiry(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_history_ttl_expiry"
-	_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  time.Minute,
 		HistorySize: 10,
 	})
 	require.NoError(t, err)
 
 	// Immediately readable.
-	pubs, _, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, _, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -731,7 +731,7 @@ func TestPostgresStreamBroker_HistoryTTLExpiry(t *testing.T) {
 	_, err = e.pool.Exec(context.Background(), fmt.Sprintf(
 		"UPDATE %s SET created_at = created_at - interval '61 seconds' WHERE channel = $1", e.names.stream), channel)
 	require.NoError(t, err)
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -750,7 +750,7 @@ func TestPostgresStreamBroker_DualTTL_HistoryShorterThanMeta(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_dual_ttl"
-	res1, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	res1, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:     500 * time.Millisecond,
 		HistorySize:    10,
 		HistoryMetaTTL: 1 * time.Hour,
@@ -763,7 +763,7 @@ func TestPostgresStreamBroker_DualTTL_HistoryShorterThanMeta(t *testing.T) {
 
 	// History returns empty (read-time filter), but meta is still alive
 	// → position carries the original top_offset and epoch.
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: 10},
 	})
 	require.NoError(t, err)
@@ -772,7 +772,7 @@ func TestPostgresStreamBroker_DualTTL_HistoryShorterThanMeta(t *testing.T) {
 	require.Equal(t, res1.Epoch, sp.Epoch, "epoch should be preserved")
 
 	// A new publish reuses the same epoch (channel not forgotten).
-	res2, err := e.Publish(channel, []byte("y"), centrifuge.PublishOptions{
+	res2, err := e.Publish(context.Background(), channel, []byte("y"), centrifuge.PublishOptions{
 		HistoryTTL:     500 * time.Millisecond,
 		HistorySize:    10,
 		HistoryMetaTTL: 1 * time.Hour,
@@ -807,7 +807,7 @@ func TestPostgresStreamBroker_PublishSQL_ClampMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			channel := "test_clamp_matrix_" + tc.name
-			_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 				HistoryTTL:     tc.historyTTL,
 				HistorySize:    10,
 				HistoryMetaTTL: tc.metaTTL,
@@ -839,7 +839,7 @@ func TestPostgresStreamBroker_DeltaCompression(t *testing.T) {
 	channel := "test_delta"
 
 	// First publish: no previous data.
-	_, err := e.Publish(channel, []byte("first"), centrifuge.PublishOptions{
+	_, err := e.Publish(context.Background(), channel, []byte("first"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		UseDelta:    true,
@@ -847,7 +847,7 @@ func TestPostgresStreamBroker_DeltaCompression(t *testing.T) {
 	require.NoError(t, err)
 
 	// Second publish with delta: should capture "first" as prev_data.
-	_, err = e.Publish(channel, []byte("second"), centrifuge.PublishOptions{
+	_, err = e.Publish(context.Background(), channel, []byte("second"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		UseDelta:    true,
@@ -903,7 +903,7 @@ func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing
 	// have finished initCursor and are actively polling. Without this, the
 	// workers' SELECT MAX(id) can race with the INSERTs below, setting the
 	// cursor past already-committed rows (permanent loss, not a timing issue).
-	_, err = e.Publish(channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
+	_, err = e.Publish(context.Background(), channel+"_probe", []byte("probe"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -917,7 +917,7 @@ func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing
 	go func() {
 		defer wg.Done()
 		for i := 0; i < totalPublishes; i++ {
-			_, err := e.Publish(channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
 				HistoryTTL:  10 * time.Minute,
 				HistorySize: 1000,
 			})
@@ -995,7 +995,7 @@ func TestPostgresStreamBroker_RedisFanout(t *testing.T) {
 	// the inner memory broker. We can't easily inspect the memory broker's
 	// internal state here, but we can verify no errors and that the row
 	// landed in PG history.
-	res, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -1021,7 +1021,7 @@ func TestPostgresStreamBroker_EpochGeneration(t *testing.T) {
 
 	channel := "test_epoch_gen"
 
-	res1, err := e.Publish(channel, []byte("a"), centrifuge.PublishOptions{
+	res1, err := e.Publish(context.Background(), channel, []byte("a"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -1030,7 +1030,7 @@ func TestPostgresStreamBroker_EpochGeneration(t *testing.T) {
 	require.NotEmpty(t, epoch1)
 
 	// Subsequent publishes reuse the epoch.
-	res2, err := e.Publish(channel, []byte("b"), centrifuge.PublishOptions{
+	res2, err := e.Publish(context.Background(), channel, []byte("b"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -1038,8 +1038,8 @@ func TestPostgresStreamBroker_EpochGeneration(t *testing.T) {
 	require.Equal(t, epoch1, res2.Epoch)
 
 	// RemoveHistory does NOT bump the epoch.
-	require.NoError(t, e.RemoveHistory(channel))
-	res3, err := e.Publish(channel, []byte("c"), centrifuge.PublishOptions{
+	require.NoError(t, e.RemoveHistory(context.Background(), channel))
+	res3, err := e.Publish(context.Background(), channel, []byte("c"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -1232,7 +1232,7 @@ func TestPostgresStreamBroker_UseNotify_WakesIdleWorker(t *testing.T) {
 	publishAndWait := func(timeout time.Duration, msg string) bool {
 		ch := make(chan struct{}, 1)
 		deliveredPtr.Store(&ch)
-		_, err := e.Publish(channel, []byte("ping"), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte("ping"), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 10,
 		})
@@ -1272,7 +1272,7 @@ func TestPostgresStreamBroker_HistoryDoesNotRefreshMetaTTL(t *testing.T) {
 	channel := "test_history_no_refresh"
 
 	// Publish with a short meta TTL.
-	_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:     10 * time.Minute,
 		HistorySize:    10,
 		HistoryMetaTTL: 2 * time.Second,
@@ -1289,7 +1289,7 @@ func TestPostgresStreamBroker_HistoryDoesNotRefreshMetaTTL(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// History read — should NOT change expires_at.
-	_, _, err = e.History(channel, centrifuge.HistoryOptions{
+	_, _, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter:  centrifuge.HistoryFilter{Limit: 10},
 		MetaTTL: 1 * time.Hour,
 	})
@@ -1323,7 +1323,7 @@ func TestPostgresStreamBroker_RemoveHistoryRaceWithPublish(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			_, _ = e.Publish(channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
+			_, _ = e.Publish(context.Background(), channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
 				HistoryTTL:  10 * time.Minute,
 				HistorySize: 1000,
 			})
@@ -1332,7 +1332,7 @@ func TestPostgresStreamBroker_RemoveHistoryRaceWithPublish(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations/10; i++ {
-			_ = e.RemoveHistory(channel)
+			_ = e.RemoveHistory(context.Background(), channel)
 			time.Sleep(time.Millisecond)
 		}
 	}()
@@ -1340,8 +1340,8 @@ func TestPostgresStreamBroker_RemoveHistoryRaceWithPublish(t *testing.T) {
 
 	// After all writers stop, one final RemoveHistory should leave the channel
 	// fully empty (the shard lock prevents in-flight publishes from surviving).
-	require.NoError(t, e.RemoveHistory(channel))
-	pubs, _, err := e.History(channel, centrifuge.HistoryOptions{
+	require.NoError(t, e.RemoveHistory(context.Background(), channel))
+	pubs, _, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{Limit: -1},
 	})
 	require.NoError(t, err)
@@ -1388,7 +1388,7 @@ func TestPostgresStreamBroker_HistoryMetaTTL_NodeConfigFallback(t *testing.T) {
 	})
 
 	channel := "test_node_config_fallback"
-	_, err = e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	_, err = e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 		// HistoryMetaTTL intentionally not set — expect fallback to node config 7h.
@@ -1457,7 +1457,7 @@ func TestPostgresStreamBroker_PublishCleanupRace(t *testing.T) {
 		go func(channel string) {
 			defer wg.Done()
 			for i := 0; i < publishesPerChannel; i++ {
-				_, err := e.Publish(channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
+				_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf("p%d", i)), centrifuge.PublishOptions{
 					HistoryTTL:     50 * time.Millisecond, // short TTL → cleanup races
 					HistorySize:    100,
 					HistoryMetaTTL: 100 * time.Millisecond,
@@ -1510,7 +1510,7 @@ func TestPostgresStreamBroker_Metrics(t *testing.T) {
 	e, _, _ := newTestPostgresStreamBroker(t)
 
 	channel := "test_metrics"
-	_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+	_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 		HistoryTTL:  10 * time.Minute,
 		HistorySize: 10,
 	})
@@ -1531,7 +1531,7 @@ func TestPostgresStreamBroker_OutboxCursorLag(t *testing.T) {
 
 	channel := "test_cursor_lag"
 	for i := 0; i < 5; i++ {
-		_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{
 			HistoryTTL:  10 * time.Minute,
 			HistorySize: 100,
 		})
@@ -1577,7 +1577,7 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 	// Build the dead epoch under a short history_ttl. Three publishes leave
 	// three stream rows tagged with epoch1.
 	for i := 0; i < 3; i++ {
-		_, err := e.Publish(channel, []byte(fmt.Sprintf(`{"dead":%d}`, i)), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf(`{"dead":%d}`, i)), centrifuge.PublishOptions{
 			HistoryTTL:  1 * time.Minute,
 			HistorySize: 10,
 		})
@@ -1598,7 +1598,7 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 	// The next publish picks a much wider history_ttl. Without the epoch
 	// predicate, the read-time `created_at > NOW - 1h` cutoff would let the
 	// dead-epoch rows back in.
-	res, err := e.Publish(channel, []byte(`{"alive":0}`), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte(`{"alive":0}`), centrifuge.PublishOptions{
 		HistoryTTL:  1 * time.Hour,
 		HistorySize: 10,
 	})
@@ -1617,7 +1617,7 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 
 	// History must return only the live-epoch row, even though dead rows
 	// share channel_offset=1 and fall inside the new wider cutoff window.
-	pubs, sp, err := e.History(channel, centrifuge.HistoryOptions{
+	pubs, sp, err := e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{
 			Since: &centrifuge.StreamPosition{Offset: 0},
 			Limit: 100,
@@ -1631,7 +1631,7 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 	require.Equal(t, uint64(1), pubs[0].Offset)
 
 	// Reverse read enforces the predicate too.
-	pubs, _, err = e.History(channel, centrifuge.HistoryOptions{
+	pubs, _, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{
 			Since:   &centrifuge.StreamPosition{Offset: 0},
 			Limit:   100,
@@ -1659,7 +1659,7 @@ func TestPostgresStreamBroker_DeltaPrev_FiltersDeadEpoch(t *testing.T) {
 	// Drive the dead epoch to channel_offset=5 so it dominates the new
 	// epoch's first publish on channel_offset=1.
 	for i := 0; i < 5; i++ {
-		_, err := e.Publish(channel, []byte(fmt.Sprintf(`{"dead":%d}`, i)), centrifuge.PublishOptions{
+		_, err := e.Publish(context.Background(), channel, []byte(fmt.Sprintf(`{"dead":%d}`, i)), centrifuge.PublishOptions{
 			HistoryTTL:  1 * time.Minute,
 			HistorySize: 10,
 			UseDelta:    true,
@@ -1674,7 +1674,7 @@ func TestPostgresStreamBroker_DeltaPrev_FiltersDeadEpoch(t *testing.T) {
 	// Fresh epoch: top_offset starts at 1. Delta lookup for the very first
 	// publish should find no prev row (this is the new epoch's bootstrap),
 	// not the dead-epoch row at channel_offset=5.
-	res, err := e.Publish(channel, []byte(`{"alive":0}`), centrifuge.PublishOptions{
+	res, err := e.Publish(context.Background(), channel, []byte(`{"alive":0}`), centrifuge.PublishOptions{
 		HistoryTTL:  1 * time.Hour,
 		HistorySize: 10,
 		UseDelta:    true,
@@ -1699,13 +1699,13 @@ type recordingBroker struct {
 	published chan centrifuge.PublishOptions
 }
 
-func (b *recordingBroker) Publish(ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *recordingBroker) Publish(ctx context.Context, ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	if ch == "test_delta_delivery" {
 		// PrevData points into the outbox batch.
 		opts.PrevData = append([]byte(nil), opts.PrevData...)
 		b.published <- opts
 	}
-	return b.Broker.Publish(ch, data, opts)
+	return b.Broker.Publish(ctx, ch, data, opts)
 }
 
 // TestPostgresStreamBroker_DeltaDelivery verifies that the outbox passes the
@@ -1779,7 +1779,7 @@ func TestPostgresStreamBroker_DeltaDelivery(t *testing.T) {
 
 			// The outbox starts from the newest row, so wait until it runs.
 			require.Eventually(t, func() bool {
-				_, err := e.Publish("probe", []byte(`{}`), centrifuge.PublishOptions{})
+				_, err := e.Publish(context.Background(), "probe", []byte(`{}`), centrifuge.PublishOptions{})
 				return err == nil && ready.Load()
 			}, 10*time.Second, 50*time.Millisecond)
 
@@ -1793,7 +1793,7 @@ func TestPostgresStreamBroker_DeltaDelivery(t *testing.T) {
 				{data: `{"v": 3}`}, // not requested
 				{data: `{"v": 4}`, useDelta: true, prev: `{"v": 3}`},
 			} {
-				_, err := e.Publish(channel, []byte(p.data), centrifuge.PublishOptions{
+				_, err := e.Publish(context.Background(), channel, []byte(p.data), centrifuge.PublishOptions{
 					HistoryTTL:  10 * time.Minute,
 					HistorySize: 10,
 					UseDelta:    p.useDelta,

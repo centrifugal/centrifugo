@@ -17,7 +17,7 @@ type forwardRecorder struct {
 	calls []string
 }
 
-func (b *forwardRecorder) Publish(ch string, data []byte, o centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *forwardRecorder) Publish(ctx context.Context, ch string, data []byte, o centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	var client string
 	if o.ClientInfo != nil {
 		client = o.ClientInfo.ClientID
@@ -55,7 +55,7 @@ func TestPostgresStreamBroker_OutboxForward(t *testing.T) {
 
 	publish := func(ch, data string, opts centrifuge.PublishOptions) {
 		t.Helper()
-		_, err := e.Publish(ch, []byte(data), opts)
+		_, err := e.Publish(context.Background(), ch, []byte(data), opts)
 		require.NoError(t, err)
 	}
 	// Join and leave rows (written by the postgres presence manager of a node

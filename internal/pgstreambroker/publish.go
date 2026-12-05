@@ -19,8 +19,7 @@ import (
 // latency metrics are provided by the centrifuge library at the Node level —
 // the PG broker only tracks PG-specific operational metrics (cursor lag,
 // partition count, cleanup rows, orphan rows).
-func (e *PostgresStreamBroker) Publish(ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
-	ctx := context.Background()
+func (e *PostgresStreamBroker) Publish(ctx context.Context, ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 
 	// Marshal Tags to JSONB.
 	var tagsJSON any

@@ -181,7 +181,7 @@ func (b *NatsBroker) IsSupportedPublishChannel(ch string) bool {
 }
 
 // Publish - see Broker interface description.
-func (b *NatsBroker) Publish(ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	if !b.IsSupportedPublishChannel(ch) {
 		// Do not support wildcard subscriptions.
 		return centrifuge.PublishResult{}, centrifuge.ErrorBadRequest
@@ -252,12 +252,12 @@ func (b *NatsBroker) PublishControl(data []byte, nodeID, _ string) error {
 }
 
 // History ...
-func (b *NatsBroker) History(_ string, _ centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
+func (b *NatsBroker) History(ctx context.Context, _ string, _ centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
 	return nil, centrifuge.StreamPosition{}, centrifuge.ErrorNotAvailable
 }
 
 // RemoveHistory ...
-func (b *NatsBroker) RemoveHistory(_ string) error {
+func (b *NatsBroker) RemoveHistory(ctx context.Context, _ string) error {
 	return centrifuge.ErrorNotAvailable
 }
 
