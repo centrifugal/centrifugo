@@ -24,7 +24,7 @@ func CentrifugeRedisBroker(n *centrifuge.Node, prefix string, shards []*centrifu
 	})
 }
 
-func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisPresenceManagerCommon) (*centrifuge.RedisPresenceManager, error) {
+func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisPresenceManagerCommon, ordered OrderedPresence) (*centrifuge.RedisPresenceManager, error) {
 	presenceManagerConfig := centrifuge.RedisPresenceManagerConfig{
 		Shards:          shards,
 		Prefix:          prefix,
@@ -36,7 +36,48 @@ func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []
 			return true
 		}
 	}
+	if err := setOrderedPresence(&presenceManagerConfig, ordered); err != nil {
+		return nil, err
+	}
 	return centrifuge.NewRedisPresenceManager(n, presenceManagerConfig)
+}
+
+// OrderedPresence is the ordered presence (presence_ordered) of a presence
+// manager.
+type OrderedPresence struct {
+	// Check tells whether a channel has ordered presence.
+	Check func(channel string) bool
+	// Configured is true when the config has presence_ordered.
+	Configured bool
+}
+
+// setOrderedPresence sets the ordered presence of a Redis presence manager
+// where it is available (it needs the presence sweep). Where it is not, a
+// config with presence_ordered is refused, and without it ordered presence
+// stays off (also if a reload turns it on: ordered reads are bad requests).
+func setOrderedPresence(conf *centrifuge.RedisPresenceManagerConfig, ordered OrderedPresence) error {
+	if ordered.Check == nil {
+		return nil
+	}
+	var unavailable string
+	if conf.UseHashFieldTTL {
+		unavailable = "with presence_hash_field_ttl"
+	} else if conf.NumShardedPubSubPartitions == 0 {
+		for _, s := range conf.Shards {
+			if s.Mode() == centrifuge.RedisShardModeCluster {
+				unavailable = "in Redis Cluster without sharded PUB/SUB partitions"
+				break
+			}
+		}
+	}
+	if unavailable != "" {
+		if ordered.Configured {
+			return fmt.Errorf("presence_ordered is not available %s", unavailable)
+		}
+		return nil
+	}
+	conf.OrderedPresence = ordered.Check
+	return nil
 }
 
 func addRedisShardCommonSettings(shardConf *centrifuge.RedisShardConfig, redisConf configtypes.Redis, credentialsProvider redisiam.Provider) error {

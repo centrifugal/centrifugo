@@ -19,8 +19,8 @@ type PresenceManager struct {
 
 // NewPresenceManager creates a PresenceManager delivering join/leave through
 // the broker's outbox.
-func NewPresenceManager(n *centrifuge.Node, b *PostgresStreamBroker) (*PresenceManager, error) {
-	memory, err := centrifuge.NewMemoryPresenceManager(n, centrifuge.MemoryPresenceManagerConfig{})
+func NewPresenceManager(n *centrifuge.Node, b *PostgresStreamBroker, ordered func(string) bool) (*PresenceManager, error) {
+	memory, err := centrifuge.NewMemoryPresenceManager(n, centrifuge.MemoryPresenceManagerConfig{OrderedPresence: ordered})
 	if err != nil {
 		return nil, err
 	}

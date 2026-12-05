@@ -28,8 +28,8 @@ type PresenceManager struct {
 
 // NewPresenceManager creates a PresenceManager which publishes and receives
 // join/leave over the broker's Nats connection.
-func NewPresenceManager(n *centrifuge.Node, b *NatsBroker) (*PresenceManager, error) {
-	memory, err := centrifuge.NewMemoryPresenceManager(n, centrifuge.MemoryPresenceManagerConfig{})
+func NewPresenceManager(n *centrifuge.Node, b *NatsBroker, ordered func(string) bool) (*PresenceManager, error) {
+	memory, err := centrifuge.NewMemoryPresenceManager(n, centrifuge.MemoryPresenceManagerConfig{OrderedPresence: ordered})
 	if err != nil {
 		return nil, err
 	}

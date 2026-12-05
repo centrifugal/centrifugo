@@ -1048,8 +1048,18 @@ message PresenceRequest {
     string cursor = 2;
     // limit is the approximate number of clients per page. 0 (default)
     // returns all clients at once, without paging. Pages may have more or
-    // fewer clients; an empty next_cursor ends the paging.
+    // fewer clients; an empty next_cursor ends the paging. With ordered,
+    // pages have exactly limit clients, except the last one (or a page which
+    // skipped many expired entries).
     int32 limit = 3;
+    // ordered returns clients ordered by join time, oldest first, in
+    // entries (presence stays empty). Only for channels with
+    // presence_ordered, a bad request otherwise. Pages are exact, without
+    // duplicates, and stable while clients join and leave: a client present
+    // during the whole paging is returned exactly once.
+    bool ordered = 4;
+    // reverse with ordered returns the newest clients first.
+    bool reverse = 5;
 }
 
 // PresenceResponse is the response to a PresenceRequest.
@@ -1079,6 +1089,18 @@ message PresenceResult {
     // next_cursor is the cursor of the next page. Empty if there is no next
     // page, and without limit in the request. Opaque: pass it as is.
     string next_cursor = 2;
+    // entries are the clients of an ordered request, in order.
+    repeated OrderedPresenceEntry entries = 3;
+}
+
+// OrderedPresenceEntry is a client of an ordered presence request (named so
+// as PresenceEntry is the map entry type of PresenceResult.presence).
+message OrderedPresenceEntry {
+    // info is information about the client.
+    ClientInfo info = 1;
+    // joined_at is the join time, Unix milliseconds. Clients which joined in
+    // the same millisecond are ordered by client ID.
+    int64 joined_at = 2;
 }
 
 // PresenceStatsRequest returns short presence information of a channel: the

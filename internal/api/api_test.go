@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -533,6 +534,100 @@ func TestPresenceAPIPages(t *testing.T) {
 	}
 	require.Equal(t, 3, pages)
 	require.Len(t, seen, 5)
+}
+
+// Ordered presence through the API: entries in join time order both ways,
+// exact pages, join times; bad requests for channels without presence_ordered
+// and for bad cursors. The JSON request and result carry the new fields.
+func TestPresenceAPIOrdered(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Channel.WithoutNamespace.Presence = true
+	cfg.Channel.Namespaces = []configtypes.ChannelNamespace{{Name: "ordered", ChannelOptions: configtypes.ChannelOptions{Presence: true, PresenceOrdered: true}}}
+	require.NoError(t, cfg.Validate())
+	cfgContainer, err := config.NewContainer(cfg)
+	require.NoError(t, err)
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	pm, err := centrifuge.NewMemoryPresenceManager(node, centrifuge.MemoryPresenceManagerConfig{
+		OrderedPresence: func(ch string) bool {
+			chOpts, ok, err := cfgContainer.ChannelOptionsRef(ch)
+			return err == nil && ok && chOpts.PresenceOrdered
+		},
+	})
+	require.NoError(t, err)
+	node.SetPresenceManager(pm)
+	require.NoError(t, node.Run())
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	const ch = "ordered:room"
+	var order []string
+	for _, id := range []string{"e", "d", "c", "b", "a"} {
+		res, err := pm.AddPresence(ch, id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		require.NoError(t, err)
+		require.Positive(t, res.JoinedAt)
+		_, err = pm.AddPresence("test", id, &centrifuge.ClientInfo{ClientID: id, UserID: "u"}, centrifuge.AddPresenceOptions{})
+		require.NoError(t, err)
+		order = append(order, id)
+		time.Sleep(2 * time.Millisecond) // join order, not client ID order
+	}
+	api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
+
+	ids := func(entries []*OrderedPresenceEntry) []string {
+		var r []string
+		for _, e := range entries {
+			require.Positive(t, e.JoinedAt)
+			r = append(r, e.Info.Client)
+		}
+		return r
+	}
+	resp := api.Presence(context.Background(), &PresenceRequest{Channel: ch, Ordered: true})
+	require.Nil(t, resp.Error)
+	require.Empty(t, resp.Result.Presence)
+	require.Equal(t, order, ids(resp.Result.Entries))
+	require.Empty(t, resp.Result.NextCursor)
+
+	for _, reverse := range []bool{false, true} {
+		want := slices.Clone(order)
+		if reverse {
+			slices.Reverse(want)
+		}
+		var got []string
+		var sizes []int
+		cursor := ""
+		for {
+			resp = api.Presence(context.Background(), &PresenceRequest{Channel: ch, Ordered: true, Reverse: reverse, Limit: 2, Cursor: cursor})
+			require.Nil(t, resp.Error)
+			got = append(got, ids(resp.Result.Entries)...)
+			sizes = append(sizes, len(resp.Result.Entries))
+			if resp.Result.NextCursor == "" {
+				break
+			}
+			cursor = resp.Result.NextCursor
+		}
+		require.Equal(t, want, got)
+		require.Equal(t, []int{2, 2, 1}, sizes)
+	}
+
+	// Unordered reads unchanged.
+	resp = api.Presence(context.Background(), &PresenceRequest{Channel: ch})
+	require.Nil(t, resp.Error)
+	require.Len(t, resp.Result.Presence, 5)
+	require.Empty(t, resp.Result.Entries)
+
+	resp = api.Presence(context.Background(), &PresenceRequest{Channel: "test", Ordered: true})
+	require.Equal(t, ErrorBadRequest, resp.Error, "a channel without presence_ordered")
+	resp = api.Presence(context.Background(), &PresenceRequest{Channel: ch, Ordered: true, Limit: 2, Cursor: "bad"})
+	require.Equal(t, ErrorBadRequest, resp.Error)
+
+	req, err := NewJSONRequestDecoder().DecodePresence([]byte(`{"channel":"ordered:room","ordered":true,"reverse":true,"limit":1}`))
+	require.NoError(t, err)
+	require.True(t, req.Ordered)
+	require.True(t, req.Reverse)
+	resp = api.Presence(context.Background(), req)
+	require.Nil(t, resp.Error)
+	data, err := NewJSONResultEncoder().EncodePresence(resp.Result)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"entries":[{"info":{"user":"u","client":"a"},"joined_at":`)
+	require.Contains(t, string(data), `"next_cursor":"`)
 }
 
 func TestPresenceStatsAPI(t *testing.T) {

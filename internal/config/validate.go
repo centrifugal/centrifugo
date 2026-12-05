@@ -285,6 +285,9 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	if c.AutoCacheRecover && (!c.ForceRecovery || c.ForceRecoveryMode != "cache") {
 		return errors.New("auto_cache_recover requires force_recovery and force_recovery_mode set to cache")
 	}
+	if c.PresenceOrdered && !c.Presence {
+		return errors.New("presence_ordered requires presence")
+	}
 	if c.ChannelRegex != "" {
 		if _, err := regexp.Compile(c.ChannelRegex); err != nil {
 			return fmt.Errorf("invalid channel regex %s: %w", c.ChannelRegex, err)

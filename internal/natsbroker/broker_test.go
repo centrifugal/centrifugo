@@ -171,7 +171,7 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 			_ = b1.RegisterControlEventHandler(brokerEventHandler)
 			_ = b1.RegisterBrokerEventHandler(brokerEventHandler)
 			// Join/leave come through the presence manager.
-			pm1, err := NewPresenceManager(node1, b1)
+			pm1, err := NewPresenceManager(node1, b1, nil)
 			require.NoError(t, err)
 			require.NoError(t, pm1.RegisterEventHandler(brokerEventHandler))
 
@@ -188,7 +188,7 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 
 			b2, _ := New(node2, tt.BrokerConfig)
 			node2.SetBroker(b2)
-			pm2, err := NewPresenceManager(node2, b2)
+			pm2, err := NewPresenceManager(node2, b2, nil)
 			require.NoError(t, err)
 			node2.SetPresenceManager(pm2)
 			_ = node2.Run()

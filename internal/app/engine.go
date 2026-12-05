@@ -55,7 +55,7 @@ func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, er
 		var engineMode string
 		switch cfg.Engine.Type {
 		case "memory":
-			broker, presenceManager, err = createMemoryEngine(node)
+			broker, presenceManager, err = createMemoryEngine(node, orderedPresenceCheck(cfgContainer))
 		case "redis":
 			var redisBroker *centrifuge.RedisBroker
 			redisBroker, presenceManager, engineMode, err = a.createRedisEngine(node, cfgContainer)
@@ -109,7 +109,7 @@ func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, er
 			}
 			if err == nil && followBroker {
 				brokerPresenceManager, err = confighelpers.CentrifugeRedisPresenceManager(
-					node, cfg.Broker.Redis.Prefix, redisShards, configtypes.RedisPresenceManagerCommon{})
+					node, cfg.Broker.Redis.Prefix, redisShards, configtypes.RedisPresenceManagerCommon{}, redisOrderedPresence(cfgContainer))
 			}
 		case "nats":
 			var natsBroker *natsbroker.NatsBroker
@@ -117,7 +117,7 @@ func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, er
 			if natsBroker != nil {
 				broker = natsBroker
 				if followBroker {
-					brokerPresenceManager, err = natsbroker.NewPresenceManager(node, natsBroker)
+					brokerPresenceManager, err = natsbroker.NewPresenceManager(node, natsBroker, orderedPresenceCheck(cfgContainer))
 				}
 			}
 			brokerMode = "nats"
@@ -127,7 +127,7 @@ func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, er
 			if pgBroker != nil {
 				broker = pgBroker
 				if followBroker {
-					brokerPresenceManager, err = pgstreambroker.NewPresenceManager(node, pgBroker)
+					brokerPresenceManager, err = pgstreambroker.NewPresenceManager(node, pgBroker, orderedPresenceCheck(cfgContainer))
 				}
 			}
 			brokerMode = "postgres"
@@ -158,7 +158,7 @@ func (a *App) createEngines() (centrifuge.Broker, centrifuge.PresenceManager, er
 		}
 		switch cfg.PresenceManager.Type {
 		case "memory":
-			presenceManager, err = createMemoryPresenceManager(node)
+			presenceManager, err = createMemoryPresenceManager(node, orderedPresenceCheck(cfgContainer))
 		case "redis":
 			presenceManager, presenceManagerMode, err = a.createRedisPresenceManager(node, cfgContainer)
 		default:
@@ -233,20 +233,20 @@ func createPostgresStreamBroker(node *centrifuge.Node, pgCfg configtypes.Postgre
 	return broker, nil
 }
 
-func createMemoryPresenceManager(n *centrifuge.Node) (centrifuge.PresenceManager, error) {
-	presenceManagerConf, err := memoryPresenceManagerConfig()
+func createMemoryPresenceManager(n *centrifuge.Node, ordered func(string) bool) (centrifuge.PresenceManager, error) {
+	presenceManagerConf, err := memoryPresenceManagerConfig(ordered)
 	if err != nil {
 		return nil, err
 	}
 	return centrifuge.NewMemoryPresenceManager(n, *presenceManagerConf)
 }
 
-func createMemoryEngine(n *centrifuge.Node) (centrifuge.Broker, centrifuge.PresenceManager, error) {
+func createMemoryEngine(n *centrifuge.Node, ordered func(string) bool) (centrifuge.Broker, centrifuge.PresenceManager, error) {
 	broker, err := createMemoryBroker(n)
 	if err != nil {
 		return nil, nil, err
 	}
-	presenceManager, err := createMemoryPresenceManager(n)
+	presenceManager, err := createMemoryPresenceManager(n, ordered)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,8 +257,28 @@ func memoryBrokerConfig() (*centrifuge.MemoryBrokerConfig, error) {
 	return &centrifuge.MemoryBrokerConfig{}, nil
 }
 
-func memoryPresenceManagerConfig() (*centrifuge.MemoryPresenceManagerConfig, error) {
-	return &centrifuge.MemoryPresenceManagerConfig{}, nil
+func memoryPresenceManagerConfig(ordered func(string) bool) (*centrifuge.MemoryPresenceManagerConfig, error) {
+	return &centrifuge.MemoryPresenceManagerConfig{OrderedPresence: ordered}, nil
+}
+
+// orderedPresenceCheck tells presence managers which channels have ordered
+// presence (presence_ordered), through the current config: a reload turns it
+// on or off. Turned on for a channel with members, they get a join time at
+// their next presence update.
+func orderedPresenceCheck(cfgContainer *config.Container) func(string) bool {
+	return func(channel string) bool {
+		chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+		return err == nil && ok && chOpts.PresenceOrdered
+	}
+}
+
+// redisOrderedPresence is the ordered presence of a Redis presence manager:
+// refused at start where it is not available and the config has it.
+func redisOrderedPresence(cfgContainer *config.Container) confighelpers.OrderedPresence {
+	return confighelpers.OrderedPresence{
+		Check:      orderedPresenceCheck(cfgContainer),
+		Configured: cfgContainer.Config().HasPresenceOrdered(),
+	}
 }
 
 func NatsBroker(node *centrifuge.Node, cfgContainer *config.Container) (*natsbroker.NatsBroker, error) {
@@ -306,7 +326,7 @@ func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Contain
 	var presenceManager centrifuge.PresenceManager
 	if !cfg.PresenceManager.Enabled {
 		presenceManager, err = confighelpers.CentrifugeRedisPresenceManager(
-			n, cfg.Engine.Redis.Prefix, redisShards, cfg.Engine.Redis.RedisPresenceManagerCommon)
+			n, cfg.Engine.Redis.Prefix, redisShards, cfg.Engine.Redis.RedisPresenceManagerCommon, redisOrderedPresence(cfgContainer))
 		if err != nil {
 			return broker, nil, mode, fmt.Errorf("error creating Redis presence manager: %w", err)
 		}
@@ -335,7 +355,7 @@ func (a *App) createRedisPresenceManager(n *centrifuge.Node, cfgContainer *confi
 		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
 	presenceManager, err := confighelpers.CentrifugeRedisPresenceManager(
-		n, cfg.PresenceManager.Redis.Prefix, redisShards, cfg.PresenceManager.Redis.RedisPresenceManagerCommon)
+		n, cfg.PresenceManager.Redis.Prefix, redisShards, cfg.PresenceManager.Redis.RedisPresenceManagerCommon, redisOrderedPresence(cfgContainer))
 	if err != nil {
 		return nil, mode, fmt.Errorf("error creating Redis presence manager: %w", err)
 	}

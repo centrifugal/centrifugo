@@ -439,7 +439,7 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 		}
 		return nil
 	}
-	pm, err := NewPresenceManager(node, e)
+	pm, err := NewPresenceManager(node, e, nil)
 	require.NoError(t, err)
 	require.NoError(t, pm.RegisterEventHandler(handler))
 
@@ -873,7 +873,7 @@ func TestPostgresStreamBroker_DeltaCompression(t *testing.T) {
 func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing.T) {
 	t.Parallel()
 	e, node, handler := newTestPostgresStreamBroker(t)
-	pm, err := NewPresenceManager(node, e)
+	pm, err := NewPresenceManager(node, e, nil)
 	require.NoError(t, err)
 	require.NoError(t, pm.RegisterEventHandler(handler))
 

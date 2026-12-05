@@ -624,8 +624,10 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 	}
 
 	presence, err := h.node.Presence(ch, centrifuge.PresenceOptions{
-		Cursor: cmd.Cursor,
-		Limit:  int(cmd.Limit),
+		Cursor:  cmd.Cursor,
+		Limit:   int(cmd.Limit),
+		Ordered: cmd.Ordered,
+		Reverse: cmd.Reverse,
 	})
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error getting presence for channel")
@@ -635,19 +637,31 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 
 	apiPresence := make(map[string]*ClientInfo, len(presence.Presence))
 	for k, v := range presence.Presence {
-		apiPresence[k] = &ClientInfo{
-			User:     v.UserID,
-			Client:   v.ClientID,
-			ConnInfo: v.ConnInfo,
-			ChanInfo: v.ChanInfo,
+		apiPresence[k] = apiClientInfo(v)
+	}
+	var entries []*OrderedPresenceEntry
+	if len(presence.Entries) > 0 {
+		entries = make([]*OrderedPresenceEntry, len(presence.Entries))
+		for i, e := range presence.Entries {
+			entries[i] = &OrderedPresenceEntry{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
 		}
 	}
 
 	resp.Result = &PresenceResult{
 		Presence:   apiPresence,
 		NextCursor: presence.Cursor,
+		Entries:    entries,
 	}
 	return resp
+}
+
+func apiClientInfo(v *centrifuge.ClientInfo) *ClientInfo {
+	return &ClientInfo{
+		User:     v.UserID,
+		Client:   v.ClientID,
+		ConnInfo: v.ConnInfo,
+		ChanInfo: v.ChanInfo,
+	}
 }
 
 // PresenceStats returns response with presence stats information for channel.
