@@ -462,7 +462,7 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	require.False(t, res.Joined)
 	p, err := pm.Presence(channel, centrifuge.PresenceOptions{})
 	require.NoError(t, err)
-	require.Len(t, p.Presence, 1)
+	require.Len(t, p.Entries, 1)
 	rres, err := pm.RemovePresence(channel, info, centrifuge.RemovePresenceOptions{EmitLeave: true})
 	require.NoError(t, err)
 	require.True(t, rres.Left)
