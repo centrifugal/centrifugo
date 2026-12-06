@@ -32,4 +32,14 @@ func TestSetOrderedPresence(t *testing.T) {
 	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone}
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{}))
 	require.Nil(t, conf.OrderedPresence)
+
+	// In Redis Cluster ordered presence needs sharded PUB/SUB partitions.
+	conf = centrifuge.RedisPresenceManagerConfig{}
+	err = setOrderedPresenceTopology(&conf, OrderedPresence{Check: check, Configured: true}, true)
+	require.ErrorContains(t, err, "Redis Cluster without sharded PUB/SUB partitions")
+	require.NoError(t, setOrderedPresenceTopology(&conf, OrderedPresence{Check: check}, true))
+	require.Nil(t, conf.OrderedPresence)
+	conf = centrifuge.RedisPresenceManagerConfig{NumShardedPubSubPartitions: 4}
+	require.NoError(t, setOrderedPresenceTopology(&conf, OrderedPresence{Check: check, Configured: true}, true))
+	require.NotNil(t, conf.OrderedPresence)
 }

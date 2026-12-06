@@ -56,19 +56,27 @@ type OrderedPresence struct {
 // config with presence_ordered is refused, and without it ordered presence
 // stays off (also if a reload turns it on: ordered reads are bad requests).
 func setOrderedPresence(conf *centrifuge.RedisPresenceManagerConfig, ordered OrderedPresence) error {
+	cluster := false
+	for _, s := range conf.Shards {
+		if s.Mode() == centrifuge.RedisShardModeCluster {
+			cluster = true
+			break
+		}
+	}
+	return setOrderedPresenceTopology(conf, ordered, cluster)
+}
+
+// setOrderedPresenceTopology is setOrderedPresence with the shards' topology
+// given: cluster tells whether any shard is a Redis Cluster.
+func setOrderedPresenceTopology(conf *centrifuge.RedisPresenceManagerConfig, ordered OrderedPresence, cluster bool) error {
 	if ordered.Check == nil {
 		return nil
 	}
 	var unavailable string
 	if conf.UseHashFieldTTL {
 		unavailable = "with presence_hash_field_ttl"
-	} else if conf.NumShardedPubSubPartitions == 0 {
-		for _, s := range conf.Shards {
-			if s.Mode() == centrifuge.RedisShardModeCluster {
-				unavailable = "in Redis Cluster without sharded PUB/SUB partitions"
-				break
-			}
-		}
+	} else if cluster && conf.NumShardedPubSubPartitions == 0 {
+		unavailable = "in Redis Cluster without sharded PUB/SUB partitions"
 	}
 	if unavailable != "" {
 		if ordered.Configured {
