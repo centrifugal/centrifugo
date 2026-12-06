@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -279,7 +280,12 @@ func (m *Manager) resolveURL(tokenVars map[string]any) (string, error) {
 		return "", fmt.Errorf("error parsing JWKS URL: %w", err)
 	}
 	if u.Path != "" {
-		if cleanPath := path.Clean(u.Path); cleanPath != u.Path {
+		cleanPath := path.Clean(u.Path)
+		// path.Clean drops a trailing slash, which is not a traversal sequence.
+		if strings.HasSuffix(u.Path, "/") && cleanPath != "/" {
+			cleanPath += "/"
+		}
+		if cleanPath != u.Path {
 			log.Info().Str("path", u.Path).Str("clean_path", cleanPath).
 				Msg("JWKS URL path contains traversal sequences, request rejected")
 			return "", fmt.Errorf("JWKS URL path contains traversal sequences: %q", u.Path)
