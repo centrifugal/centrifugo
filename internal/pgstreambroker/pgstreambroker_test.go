@@ -864,13 +864,13 @@ func TestPostgresStreamBroker_DeltaCompression(t *testing.T) {
 	require.Equal(t, []byte("first"), prevData)
 }
 
-// TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization runs
+// TestPostgresStreamBroker_JoinLeave_ShardLockSerialization runs
 // concurrent publish + publish_join on the same channel and verifies the
 // outbox worker delivers all rows without losing any. This is the F27 race
 // regression test — without the shard lock on publish_join, an in-progress
 // publication's id could be committed AFTER the join's id, causing the
 // outbox worker to advance cursor past the in-progress publication.
-func TestPostgresStreamBroker_PublishJoinLeave_ShardLockSerialization(t *testing.T) {
+func TestPostgresStreamBroker_JoinLeave_ShardLockSerialization(t *testing.T) {
 	t.Parallel()
 	e, node, handler := newTestPostgresStreamBroker(t)
 	pm, err := NewPresenceManager(node, e, nil)

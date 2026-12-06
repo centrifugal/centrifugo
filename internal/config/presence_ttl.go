@@ -20,6 +20,9 @@ func presenceTTLWarning(c Config) string {
 		name, ttl = "presence_manager.redis.presence_ttl", c.PresenceManager.Redis.PresenceTTL.ToDuration()
 	case !c.PresenceManager.Enabled && c.Engine.Type == "redis":
 		name, ttl = "engine.redis.presence_ttl", c.Engine.Redis.PresenceTTL.ToDuration()
+	case !c.PresenceManager.Enabled && c.Engine.Type == "memory" && c.Broker.Enabled && c.Broker.Type == "redis":
+		// The Redis broker's presence manager, with the default TTL.
+		name = "the presence TTL of the Redis broker's presence manager"
 	default:
 		return ""
 	}

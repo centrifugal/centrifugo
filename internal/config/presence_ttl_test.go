@@ -39,6 +39,25 @@ func TestPresenceTTLWarning(t *testing.T) {
 			c.PresenceManager.Redis.PresenceTTL = configtypes.Duration(10 * time.Second)
 			c.Client.PresenceUpdateInterval = configtypes.Duration(20 * time.Second)
 		}, "presence_manager.redis.presence_ttl (10s) is not greater"},
+		{"redis broker presence", func(c *Config) {
+			c.Engine.Type = "memory"
+			c.Broker.Enabled = true
+			c.Broker.Type = "redis"
+			c.Client.PresenceUpdateInterval = configtypes.Duration(time.Minute)
+		}, "the presence TTL of the Redis broker's presence manager (1m0s) is not greater"},
+		{"redis broker, redis engine", func(c *Config) {
+			c.Engine.Type = "redis"
+			c.Engine.Redis.PresenceTTL = configtypes.Duration(2 * time.Minute)
+			c.Broker.Enabled = true
+			c.Broker.Type = "redis"
+			c.Client.PresenceUpdateInterval = configtypes.Duration(time.Minute)
+		}, ""},
+		{"nats broker presence", func(c *Config) {
+			c.Engine.Type = "memory"
+			c.Broker.Enabled = true
+			c.Broker.Type = "nats"
+			c.Client.PresenceUpdateInterval = configtypes.Duration(time.Minute)
+		}, ""},
 		{"memory presence manager", func(c *Config) {
 			c.Engine.Type = "redis"
 			c.Engine.Redis.PresenceTTL = configtypes.Duration(time.Second)
