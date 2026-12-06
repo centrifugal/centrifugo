@@ -636,17 +636,18 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 	}
 
 	// A read with limit or ordered returns items, the full read (neither)
-	// presence keyed by client ID, as before paging. presence is never null:
-	// it is a required field.
-	var items []*PresenceItem
-	if cmd.Limit > 0 || cmd.Ordered {
+	// presence keyed by client ID, as before paging. Both are always there,
+	// empty when unused ({} and []): a client reads them without null checks.
+	items := []*PresenceItem{}
+	paged := cmd.Limit > 0 || cmd.Ordered
+	if paged {
 		items = make([]*PresenceItem, len(presence.Items))
 		for i, e := range presence.Items {
 			items[i] = &PresenceItem{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
 		}
 	}
 	apiPresence := make(map[string]*ClientInfo, len(presence.Items)-len(items))
-	if items == nil {
+	if !paged {
 		for _, e := range presence.Items {
 			apiPresence[e.Info.ClientID] = apiClientInfo(e.Info)
 		}

@@ -2708,7 +2708,7 @@ type PresenceResult struct {
 	NextCursor string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	// items are the clients of a request with limit or ordered (presence
 	// stays empty then): a page with limit, in join time order with ordered.
-	Items         []*PresenceItem `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
+	Items         []*PresenceItem `protobuf:"bytes,3,rep,name=items,proto3" json:"items"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

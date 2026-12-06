@@ -537,6 +537,20 @@ func TestPresenceAPIPages(t *testing.T) {
 	}
 	require.Equal(t, 3, pages)
 	require.Len(t, seen, 5)
+
+	// Both fields are always in the JSON, empty when unused: an empty page
+	// has "items": [], a full read "items": [] too.
+	encode := func(req *PresenceRequest) string {
+		resp := api.Presence(context.Background(), req)
+		require.Nil(t, resp.Error)
+		data, err := NewJSONResultEncoder().EncodePresence(resp.Result)
+		require.NoError(t, err)
+		return string(data)
+	}
+	require.Contains(t, encode(&PresenceRequest{Channel: "test"}), `"items":[]`)
+	empty := encode(&PresenceRequest{Channel: "empty", Limit: 2})
+	require.Contains(t, empty, `"items":[]`)
+	require.Contains(t, empty, `"presence":{}`)
 }
 
 // Ordered presence through the API: items in join time order both ways,
