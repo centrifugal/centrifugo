@@ -13,6 +13,14 @@ jobs:
     # Prevent duplicate builds on internal PRs.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     steps:
+      # After a go.sum change the restored build cache comes from the old
+      # go.sum and everything rebuilt is added on top: that can overflow the
+      # runner's disk.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
