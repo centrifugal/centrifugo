@@ -832,3 +832,25 @@ func TestValidateHttpAPIMaxRequestBodySize(t *testing.T) {
 	err := cfg.Validate()
 	require.EqualError(t, err, "http_api.max_request_body_size cannot be negative")
 }
+
+// WebSocket over HTTP/2 enabled by an option needs GODEBUG=http2xconnect=1,
+// which is how Go's HTTP/2 server announces Extended CONNECT.
+func TestValidateHTTP2ExtendedConnect(t *testing.T) {
+	ws := Config{}
+	ws.WebSocket.HTTP2ExtendedConnect = true
+	uni := Config{}
+	uni.UniWS.Enabled = true
+	uni.UniWS.HTTP2ExtendedConnect = true
+	uniDisabled := Config{}
+	uniDisabled.UniWS.HTTP2ExtendedConnect = true
+
+	t.Setenv("GODEBUG", "")
+	require.ErrorContains(t, validateHTTP2ExtendedConnect(ws), "websocket.http2_extended_connect needs the GODEBUG=http2xconnect=1")
+	require.ErrorContains(t, validateHTTP2ExtendedConnect(uni), "uni_websocket.http2_extended_connect needs the GODEBUG=http2xconnect=1")
+	require.NoError(t, validateHTTP2ExtendedConnect(uniDisabled))
+	require.NoError(t, validateHTTP2ExtendedConnect(Config{}))
+
+	t.Setenv("GODEBUG", "madvdontneed=1,http2xconnect=1")
+	require.NoError(t, validateHTTP2ExtendedConnect(ws))
+	require.NoError(t, validateHTTP2ExtendedConnect(uni))
+}
