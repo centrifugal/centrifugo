@@ -38,3 +38,17 @@ func InitConsumerMetrics(consumerName string) {
 	ConsumerProcessedTotal.WithLabelValues(consumerName).Add(0)
 	ConsumerErrorsTotal.WithLabelValues(consumerName).Add(0)
 }
+
+// SetConsumerKafkaPartitionLag sets the lag of a Kafka consumer partition, that
+// is the number of records between the next offset to process and the high
+// watermark of the latest fetch.
+func SetConsumerKafkaPartitionLag(consumerName, topic string, partition int32, lag uint64) {
+	ConsumerKafkaPartitionLag.WithLabelValues(consumerName, topic, strconv.FormatInt(int64(partition), 10)).Set(float64(lag))
+}
+
+// DeleteConsumerKafkaPartitionLag removes the lag series of a Kafka consumer
+// partition. Call it once the partition consumer stopped, so that a rebalance
+// does not leave a stale series behind.
+func DeleteConsumerKafkaPartitionLag(consumerName, topic string, partition int32) {
+	ConsumerKafkaPartitionLag.DeleteLabelValues(consumerName, topic, strconv.FormatInt(int64(partition), 10))
+}
