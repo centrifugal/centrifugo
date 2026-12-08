@@ -104,6 +104,10 @@ type WebSocket struct {
 	// larger amount of memory (a "decompression bomb"). When zero, the limit is derived from
 	// message_size_limit multiplied by the default multiplier (10).
 	DecompressedMessageSizeLimit int `mapstructure:"decompressed_message_size_limit" json:"decompressed_message_size_limit" envconfig:"decompressed_message_size_limit" yaml:"decompressed_message_size_limit" toml:"decompressed_message_size_limit" doc:"Maximum allowed WebSocket message size in bytes after permessage-deflate decompression. Only used when compression is enabled. Zero derives the limit from message_size_limit times the default multiplier (10)."`
+	// HTTP2ExtendedConnect accepts WebSocket connections over HTTP/2 (RFC 8441).
+	// Go's HTTP/2 server announces Extended CONNECT only with the process-wide
+	// GODEBUG=http2xconnect=1, read once at start: the option requires it.
+	HTTP2ExtendedConnect bool `mapstructure:"http2_extended_connect" json:"http2_extended_connect" envconfig:"http2_extended_connect" yaml:"http2_extended_connect" toml:"http2_extended_connect" doc:"Accept WebSocket connections over HTTP/2 (RFC 8441 Extended CONNECT). Needs the <<GODEBUG=http2xconnect=1>> environment variable."`
 }
 
 // SSE client real-time transport configuration.
@@ -160,6 +164,9 @@ type UniWebSocket struct {
 	// overhead when sending many small messages. The client side must be ready to handle such
 	// joined messages coming in one WebSocket frame.
 	JoinPushMessages bool `mapstructure:"join_push_messages" json:"join_push_messages" envconfig:"join_push_messages" yaml:"join_push_messages" toml:"join_push_messages" doc:"Joins multiple push messages into a single WebSocket frame using protocol delimiters, reducing system call overhead when sending many small messages. The client must support joined frames."`
+	// HTTP2ExtendedConnect accepts unidirectional WebSocket connections over
+	// HTTP/2 (RFC 8441), see WebSocket.HTTP2ExtendedConnect.
+	HTTP2ExtendedConnect bool `mapstructure:"http2_extended_connect" json:"http2_extended_connect" envconfig:"http2_extended_connect" yaml:"http2_extended_connect" toml:"http2_extended_connect" doc:"Accept unidirectional WebSocket connections over HTTP/2 (RFC 8441 Extended CONNECT). Needs the <<GODEBUG=http2xconnect=1>> environment variable."`
 }
 
 // UniHTTPStream client real-time transport configuration.
