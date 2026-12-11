@@ -1,6 +1,7 @@
 package unihttpstream
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -33,6 +34,8 @@ const streamWriteTimeout = time.Second
 // newline separates messages in the stream.
 var newline = []byte("\n")
 
+// ServeHTTP handles unidirectional HTTP streaming connections.
+// An unreadable POST body returns 400. Only a body exceeding the size limit returns 413.
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Max-Age", "300")
@@ -56,10 +59,12 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connectRequestData, err := io.ReadAll(r.Body)
 	if err != nil {
 		log.Info().Err(err).Str("transport", transportName).Msg("error reading uni http stream request body")
-		if len(connectRequestData) >= int(maxBytesSize) {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	err = cfjson.Unmarshal(connectRequestData, req, 0)

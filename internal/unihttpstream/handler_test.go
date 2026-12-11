@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
@@ -59,6 +61,16 @@ func TestUnidirectionalHTTPStream(t *testing.T) {
 
 	server := httptest.NewServer(middleware.LogRequest(handler))
 	t.Cleanup(func() { server.Close() })
+
+	t.Run("truncated POST body", func(t *testing.T) {
+		for _, size := range []int{1, config.MaxRequestBodySize} {
+			body := io.MultiReader(strings.NewReader(strings.Repeat(" ", size)), iotest.ErrReader(io.ErrUnexpectedEOF))
+			req := httptest.NewRequest(http.MethodPost, "/", body)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, "read %d bytes before unexpected EOF", size)
+		}
+	})
 
 	t.Run("successful connection with POST body", func(t *testing.T) {
 		connectReq := `{}`
@@ -147,10 +159,7 @@ func TestUnidirectionalHTTPStream(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = resp.Body.Close() }()
 
-		// Should either work or return an appropriate error status
-		if resp.StatusCode != http.StatusOK {
-			require.True(t, resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge)
-		}
+		require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	})
 
 	t.Run("ping cycle", func(t *testing.T) {
