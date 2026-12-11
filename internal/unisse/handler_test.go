@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
@@ -98,6 +100,24 @@ func TestUnidirectionalSSE(t *testing.T) {
 		message, err := readSSEMessage(reader)
 		require.NoError(t, err)
 		ensureSSEMessageHasClient(t, message)
+	})
+
+	t.Run("truncated POST body", func(t *testing.T) {
+		for _, size := range []int{1, config.MaxRequestBodySize} {
+			body := io.MultiReader(strings.NewReader(strings.Repeat(" ", size)), iotest.ErrReader(io.ErrUnexpectedEOF))
+			req := httptest.NewRequest(http.MethodPost, "/", body)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, "read %d bytes before unexpected EOF", size)
+		}
+	})
+
+	t.Run("oversized POST body", func(t *testing.T) {
+		body := strings.NewReader(strings.Repeat(" ", config.MaxRequestBodySize+1))
+		req := httptest.NewRequest(http.MethodPost, "/", body)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	})
 
 	t.Run("successful connection with POST body", func(t *testing.T) {
