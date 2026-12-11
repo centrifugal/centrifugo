@@ -283,27 +283,22 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 					e.logErrorMsg("outbox HandlePublication", err)
 				}
 			}
-		case kindJoin:
-			if e.conf.Broker != nil {
-				// Joins shouldn't reach here in fanout mode (PublishJoin
-				// short-circuits to the inner broker), but handle defensively.
-				if err := e.conf.Broker.PublishJoin(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox forward join to inner broker", err)
-				}
-			} else if en.info != nil {
-				if err := e.eventHandler.HandleJoin(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox HandleJoin", err)
-				}
+		case kindJoin, kindLeave:
+			// Written by the PresenceManager; delivered to its event handler.
+			// None with an inner broker: join/leave then go through the
+			// presence manager of the inner broker's type.
+			h := e.presenceHandler.Load()
+			if h == nil || en.info == nil {
+				continue
 			}
-		case kindLeave:
-			if e.conf.Broker != nil {
-				if err := e.conf.Broker.PublishLeave(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox forward leave to inner broker", err)
-				}
-			} else if en.info != nil {
-				if err := e.eventHandler.HandleLeave(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox HandleLeave", err)
-				}
+			var err error
+			if en.kind == kindJoin {
+				err = (*h).HandleJoin(en.channel, en.info)
+			} else {
+				err = (*h).HandleLeave(en.channel, en.info)
+			}
+			if err != nil {
+				e.logErrorMsg("outbox join/leave", err)
 			}
 		}
 	}

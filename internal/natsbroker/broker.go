@@ -145,7 +145,7 @@ func (b *NatsBroker) RegisterControlEventHandler(h centrifuge.ControlEventHandle
 	return nil
 }
 
-func (b *NatsBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEventHandler) error {
+func (b *NatsBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler) error {
 	b.eventHandler = h
 	err := b.initConnection()
 	if err != nil {
@@ -181,7 +181,7 @@ func (b *NatsBroker) IsSupportedPublishChannel(ch string) bool {
 }
 
 // Publish - see Broker interface description.
-func (b *NatsBroker) Publish(ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	if !b.IsSupportedPublishChannel(ch) {
 		// Do not support wildcard subscriptions.
 		return centrifuge.PublishResult{}, centrifuge.ErrorBadRequest
@@ -240,42 +240,6 @@ func (b *NatsBroker) PublishWithStreamPosition(ch string, data []byte, opts cent
 	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
 }
 
-// PublishJoin - see Broker interface description.
-func (b *NatsBroker) PublishJoin(ch string, info *centrifuge.ClientInfo) error {
-	if b.config.RawMode.Enabled {
-		return nil
-	}
-	push := &protocol.Push{
-		Channel: ch,
-		Join: &protocol.Join{
-			Info: infoToProto(info),
-		},
-	}
-	byteMessage, err := push.MarshalCF()
-	if err != nil {
-		return err
-	}
-	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
-}
-
-// PublishLeave - see Broker interface description.
-func (b *NatsBroker) PublishLeave(ch string, info *centrifuge.ClientInfo) error {
-	if b.config.RawMode.Enabled {
-		return nil
-	}
-	push := &protocol.Push{
-		Channel: ch,
-		Leave: &protocol.Leave{
-			Info: infoToProto(info),
-		},
-	}
-	byteMessage, err := push.MarshalCF()
-	if err != nil {
-		return err
-	}
-	return b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
-}
-
 // PublishControl - see Broker interface description.
 func (b *NatsBroker) PublishControl(data []byte, nodeID, _ string) error {
 	var channelID channelID
@@ -288,12 +252,12 @@ func (b *NatsBroker) PublishControl(data []byte, nodeID, _ string) error {
 }
 
 // History ...
-func (b *NatsBroker) History(_ string, _ centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
+func (b *NatsBroker) History(ctx context.Context, _ string, _ centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
 	return nil, centrifuge.StreamPosition{}, centrifuge.ErrorNotAvailable
 }
 
 // RemoveHistory ...
-func (b *NatsBroker) RemoveHistory(_ string) error {
+func (b *NatsBroker) RemoveHistory(ctx context.Context, _ string) error {
 	return centrifuge.ErrorNotAvailable
 }
 
@@ -344,10 +308,9 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 		delta := push.Pub.Delta
 		push.Pub.Delta = false
 		_ = b.eventHandler.HandlePublication(subChannel, pubFromProto(push.Pub, specificChannel), sp, delta, nil)
-	} else if push.Join != nil {
-		_ = b.eventHandler.HandleJoin(push.Channel, infoFromProto(push.Join.Info))
-	} else if push.Leave != nil {
-		_ = b.eventHandler.HandleLeave(push.Channel, infoFromProto(push.Leave.Info))
+	} else if push.Join != nil || push.Leave != nil {
+		// Join/leave come over the presence manager's subjects now (see
+		// presence.go): one from an older node is ignored.
 	} else {
 		log.Warn().Str("push", fmt.Sprintf("%v", &push)).Msg("unknown push from Nats")
 	}

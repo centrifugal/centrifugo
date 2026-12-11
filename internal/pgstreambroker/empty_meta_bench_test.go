@@ -33,7 +33,7 @@ func BenchmarkPostgresStreamBroker_EmptyFirstRead(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			ch := prefix + fmt.Sprint(n.Add(1))
-			if _, _, err := e.History(ch, benchReadOpts); err != nil {
+			if _, _, err := e.History(context.Background(), ch, benchReadOpts); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -49,7 +49,7 @@ func BenchmarkPostgresStreamBroker_EmptyRepeatRead(b *testing.B) {
 	const numChannels = 1000
 	prefix := fmt.Sprintf("repeat_%d_", time.Now().UnixNano())
 	for i := 0; i < numChannels; i++ {
-		_, _, err := e.History(prefix+fmt.Sprint(i), benchReadOpts)
+		_, _, err := e.History(context.Background(), prefix+fmt.Sprint(i), benchReadOpts)
 		require.NoError(b, err)
 	}
 	var n atomic.Int64
@@ -57,7 +57,7 @@ func BenchmarkPostgresStreamBroker_EmptyRepeatRead(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			ch := prefix + fmt.Sprint(n.Add(1)%numChannels)
-			if _, _, err := e.History(ch, benchReadOpts); err != nil {
+			if _, _, err := e.History(context.Background(), ch, benchReadOpts); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -71,7 +71,7 @@ func BenchmarkPostgresStreamBroker_PublishedRead(b *testing.B) {
 	const numChannels = 1000
 	prefix := fmt.Sprintf("published_%d_", time.Now().UnixNano())
 	for i := 0; i < numChannels; i++ {
-		_, err := e.Publish(prefix+fmt.Sprint(i), []byte("x"), centrifuge.PublishOptions{HistorySize: 10, HistoryTTL: time.Hour})
+		_, err := e.Publish(context.Background(), prefix+fmt.Sprint(i), []byte("x"), centrifuge.PublishOptions{HistorySize: 10, HistoryTTL: time.Hour})
 		require.NoError(b, err)
 	}
 	var n atomic.Int64
@@ -79,7 +79,7 @@ func BenchmarkPostgresStreamBroker_PublishedRead(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			ch := prefix + fmt.Sprint(n.Add(1)%numChannels)
-			if _, _, err := e.History(ch, benchReadOpts); err != nil {
+			if _, _, err := e.History(context.Background(), ch, benchReadOpts); err != nil {
 				b.Fatal(err)
 			}
 		}

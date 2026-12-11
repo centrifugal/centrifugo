@@ -54,3 +54,31 @@ func TestRawModeDataCheck(t *testing.T) {
 	require.Error(t, check("no_namespace", []byte(`not json`)))
 	require.NoError(t, check("binary:1", []byte(`not json`)))
 }
+
+// The ordered presence of a channel follows the current config: presence and
+// presence_ordered, turned on and off by a reload.
+func TestOrderedPresenceCheck(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Channel.Namespaces = []configtypes.ChannelNamespace{
+		{Name: "ordered", ChannelOptions: configtypes.ChannelOptions{Presence: true, PresenceOrdered: true}},
+		{Name: "plain", ChannelOptions: configtypes.ChannelOptions{Presence: true}},
+	}
+	cfgContainer, err := config.NewContainer(cfg)
+	require.NoError(t, err)
+	check := orderedPresenceCheck(cfgContainer)
+	require.True(t, check("ordered:a"))
+	require.False(t, check("plain:a"))
+	require.False(t, check("unknown:a"))
+	require.False(t, check("a"))
+	require.True(t, redisOrderedPresence(cfgContainer).Configured)
+
+	cfg.Channel.Namespaces[0].PresenceOrdered = false
+	cfg.Channel.Namespaces[1].PresenceOrdered = true
+	require.NoError(t, cfgContainer.Reload(cfg))
+	require.False(t, check("ordered:a"))
+	require.True(t, check("plain:a"))
+
+	cfg.Channel.Namespaces[1].PresenceOrdered = false
+	require.NoError(t, cfgContainer.Reload(cfg))
+	require.False(t, redisOrderedPresence(cfgContainer).Configured)
+}

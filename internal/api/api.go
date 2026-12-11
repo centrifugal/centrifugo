@@ -623,27 +623,51 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 		return resp
 	}
 
-	presence, err := h.node.Presence(ch)
+	presence, err := h.node.Presence(ch, centrifuge.PresenceOptions{
+		Cursor:  cmd.Cursor,
+		Limit:   int(cmd.Limit),
+		Ordered: cmd.Ordered,
+		Reverse: cmd.Reverse,
+	})
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error getting presence for channel")
 		resp.Error = toAPIErr(err)
 		return resp
 	}
 
-	apiPresence := make(map[string]*ClientInfo, len(presence.Presence))
-	for k, v := range presence.Presence {
-		apiPresence[k] = &ClientInfo{
-			User:     v.UserID,
-			Client:   v.ClientID,
-			ConnInfo: v.ConnInfo,
-			ChanInfo: v.ChanInfo,
+	// A read with limit or ordered returns items, the full read (neither)
+	// presence keyed by client ID, as before paging. Both are always there,
+	// empty when unused ({} and []): a client reads them without null checks.
+	items := []*PresenceItem{}
+	paged := cmd.Limit > 0 || cmd.Ordered
+	if paged {
+		items = make([]*PresenceItem, len(presence.Items))
+		for i, e := range presence.Items {
+			items[i] = &PresenceItem{Info: apiClientInfo(e.Info), JoinedAt: e.JoinedAt}
+		}
+	}
+	apiPresence := make(map[string]*ClientInfo, len(presence.Items)-len(items))
+	if !paged {
+		for _, e := range presence.Items {
+			apiPresence[e.Info.ClientID] = apiClientInfo(e.Info)
 		}
 	}
 
 	resp.Result = &PresenceResult{
-		Presence: apiPresence,
+		Presence:   apiPresence,
+		NextCursor: presence.Cursor,
+		Items:      items,
 	}
 	return resp
+}
+
+func apiClientInfo(v *centrifuge.ClientInfo) *ClientInfo {
+	return &ClientInfo{
+		User:     v.UserID,
+		Client:   v.ClientID,
+		ConnInfo: v.ConnInfo,
+		ChanInfo: v.ChanInfo,
+	}
 }
 
 // PresenceStats returns response with presence stats information for channel.

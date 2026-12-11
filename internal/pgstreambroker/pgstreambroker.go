@@ -265,8 +265,8 @@ type PostgresStreamBrokerConfig struct {
 	// Broker is an optional Broker (e.g. RedisBroker) for PUB/SUB fan-out.
 	// When set, outbox workers use advisory locks (one worker per shard
 	// across all nodes) and publish via the inner Broker instead of
-	// HandlePublication directly. PublishJoin/PublishLeave bypass PG
-	// entirely and go through the inner broker.
+	// HandlePublication directly. Join/leave then go through the presence
+	// manager of the inner broker's type, not through PG.
 	Broker centrifuge.Broker
 
 	// PartitionLookaheadDays controls how many future daily partitions to
@@ -346,16 +346,19 @@ type PostgresStreamBroker struct {
 	readPools    []*pgxpool.Pool
 	notifyPool   *pgxpool.Pool // Dedicated single-conn pool for LISTEN; nil = use pool
 	eventHandler centrifuge.BrokerEventHandler
-	closeCh      chan struct{}
-	closeOnce    sync.Once
-	poolsOnce    sync.Once
-	running      atomic.Bool
-	cancelCtx    context.Context
-	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{}
-	sampler      *metricsSampler
-	emptyMeta    *pgemptymeta.Lazy
-	// wg tracks the goroutines started by RegisterBrokerEventHandler.
+	// presenceHandler receives the join/leave rows of the outbox, set by the
+	// PresenceManager (after the outbox loops started).
+	presenceHandler atomic.Pointer[centrifuge.PresenceEventHandler]
+	closeCh         chan struct{}
+	closeOnce       sync.Once
+	poolsOnce       sync.Once
+	running         atomic.Bool
+	cancelCtx       context.Context
+	cancelFunc      context.CancelFunc
+	notifyCh        chan struct{}
+	sampler         *metricsSampler
+	emptyMeta       *pgemptymeta.Lazy
+	// wg tracks the goroutines started by RegisterEventHandler.
 	wg sync.WaitGroup
 
 	// notifyListenerReady flips true after the LISTEN command succeeds on
@@ -372,14 +375,14 @@ type PostgresStreamBroker struct {
 	// acquisition and the snapshot would be observed by InitCursor and
 	// skipped. Only the LockWorker path sets this; left as nil for the
 	// non-fan-out Worker path (which uses a pre-init cursor synchronously
-	// in RegisterBrokerEventHandler and so doesn't have this race).
+	// in RegisterEventHandler and so doesn't have this race).
 	workersInitialized []atomic.Bool
 }
 
 var _ centrifuge.Broker = (*PostgresStreamBroker)(nil)
 
 // NewPostgresStreamBroker constructs a new PostgresStreamBroker. Call EnsureSchema
-// after construction and then RegisterBrokerEventHandler.
+// after construction and then RegisterEventHandler.
 func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig) (*PostgresStreamBroker, error) {
 	conf.setDefaults()
 
@@ -560,8 +563,8 @@ func (e *PostgresStreamBroker) goWorker(f func()) {
 	}()
 }
 
-// RegisterBrokerEventHandler registers the event handler and starts background workers.
-func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEventHandler) error {
+// RegisterEventHandler registers the event handler and starts background workers.
+func (e *PostgresStreamBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler) error {
 	e.eventHandler = h
 
 	if e.running.Swap(true) {
@@ -569,7 +572,7 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	}
 
 	// Pre-initialize the outbox cursor before launching worker goroutines so
-	// that any message published after RegisterBrokerEventHandler returns is
+	// that any message published after RegisterEventHandler returns is
 	// guaranteed to be delivered. Without this, a goroutine scheduled late
 	// could call initOutboxCursor after a message was already inserted, see
 	// that ID as MAX(id), and silently skip it.
@@ -584,7 +587,7 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	}
 
 	if e.conf.Broker != nil {
-		if err := e.conf.Broker.RegisterBrokerEventHandler(h); err != nil {
+		if err := e.conf.Broker.RegisterEventHandler(h); err != nil {
 			return fmt.Errorf("postgres stream broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {

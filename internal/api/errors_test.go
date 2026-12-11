@@ -45,7 +45,7 @@ type failingBroker struct {
 	err error
 }
 
-func (b *failingBroker) Publish(string, []byte, centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *failingBroker) Publish(context.Context, string, []byte, centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	return centrifuge.PublishResult{}, b.err
 }
 
