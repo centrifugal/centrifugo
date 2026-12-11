@@ -217,7 +217,7 @@ type PostgresMapBroker struct {
 	running      atomic.Bool
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{} // nil when UseNotify is false
+	notifier     *pgoutbox.Notifier // nil when UseNotify is false
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
 	wg sync.WaitGroup
 
@@ -500,7 +500,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	e.sampler = newMapMetricsSampler(e)
 
 	if conf.UseNotify {
-		e.notifyCh = make(chan struct{}, 1)
+		e.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
 			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
 			if err != nil {
@@ -1812,7 +1812,7 @@ func (e *PostgresMapBroker) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  e.names.notifyChannel,
-		NotifyCh: e.notifyCh,
+		Notifier: e.notifier,
 		ErrorFn:  e.logErrorMsg,
 		OnReady:  func() { e.notifyListenerReady.Store(true) },
 	}
@@ -1869,7 +1869,7 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 		Pool:         pool,
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
-		NotifyCh:     e.notifyCh,
+		NotifyCh:     e.notifier.C(workerIdx),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
