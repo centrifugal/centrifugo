@@ -280,6 +280,7 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	cfg, deprecationWarnings := applyConfigMigrations(cfg)
 	meta.DeprecationWarnings = deprecationWarnings
 	cfg, meta.Warnings = raiseInitialMetaTTLs(cfg)
+	meta.Warnings = append(meta.Warnings, userLimitedChannelWarnings(cfg)...)
 
 	return cfg, meta, nil
 }
