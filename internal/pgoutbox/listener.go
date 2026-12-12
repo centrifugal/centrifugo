@@ -7,23 +7,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// NotificationListener runs a PostgreSQL LISTEN loop, non-blocking-sending
-// on NotifyCh each time a notification is received on Channel.
+// NotificationListener runs a PostgreSQL LISTEN loop, waking every worker
+// of Notifier each time a notification is received on Channel.
 //
 // Lifecycle:
 //  1. Acquire a pinned connection from Pool.
 //  2. LISTEN <Channel>.
-//  3. WaitForNotification in a loop. On each notification, non-blocking
-//     send on NotifyCh (drops the signal if the channel is already full —
-//     the receiver only needs to know "wake up", not "how many times").
+//  3. WaitForNotification in a loop. On each notification, call
+//     Notifier.Notify, which wakes every worker without blocking.
 //  4. On connection error: release, wait with exponential backoff (1s → 30s),
 //     re-acquire.
 //  5. On ctx cancel or closeCh close: release and return.
 //
-// NotifyCh is shared with one or more Worker instances. It must never be
-// closed by the listener — a closed channel would cause Worker's idle
-// wait select to spin. Workers use nil-safe select semantics so NotifyCh
-// may also be nil if no listener is wired up.
+// Notifier gives each Worker its own wakeup channel (see Notifier). The
+// channels are never closed — a closed channel would cause Worker's idle
+// wait select to spin.
 type NotificationListener struct {
 	// Pool is the pgxpool used to acquire LISTEN connections.
 	Pool *pgxpool.Pool
@@ -33,9 +31,9 @@ type NotificationListener struct {
 	// channel name emitted by its stream insert triggers.
 	Channel string
 
-	// NotifyCh is the buffered wakeup channel. Sends are non-blocking;
-	// if the channel is full the signal is dropped. Must not be closed.
-	NotifyCh chan<- struct{}
+	// Notifier wakes the workers. Its Notify is called once per received
+	// notification.
+	Notifier *Notifier
 
 	// ErrorFn is called on connection and LISTEN errors. Must be safe for
 	// concurrent use (in practice this listener runs in one goroutine).
@@ -107,11 +105,7 @@ func (l *NotificationListener) Run(ctx context.Context, closeCh <-chan struct{})
 				break // reconnect
 			}
 
-			// Non-blocking send to wake any waiting worker.
-			select {
-			case l.NotifyCh <- struct{}{}:
-			default:
-			}
+			l.Notifier.Notify()
 		}
 
 		if !waitWithBackoff(ctx, closeCh, &backoff, maxBackoff) {

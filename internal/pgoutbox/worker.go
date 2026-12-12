@@ -34,7 +34,9 @@ type Worker struct {
 	PollInterval time.Duration
 
 	// NotifyCh is an optional wakeup channel driven by a LISTEN/NOTIFY
-	// loop. A non-blocking send on this channel wakes the idle wait.
+	// loop, typically Notifier.C for this worker's index. It must not be
+	// shared with another Worker: a signal is consumed by one receiver.
+	// A non-blocking send on this channel wakes the idle wait.
 	// nil is fine — a nil channel in a select case is runtime-inert
 	// (blocks forever, never fires). NotifyCh must never be closed
 	// by the sender; see package doc for the invariant.

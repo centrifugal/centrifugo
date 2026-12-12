@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/metrics"
+	"github.com/centrifugal/centrifugo/v6/internal/pgshard"
 	"github.com/centrifugal/centrifugo/v6/internal/pgtest"
 
 	"github.com/centrifugal/centrifuge"
@@ -1172,7 +1173,8 @@ func TestPostgresStreamBroker_UseNotify_WakesIdleWorker(t *testing.T) {
 	node, err := centrifuge.New(centrifuge.Config{})
 	require.NoError(t, err)
 
-	// NumShards=1 so the single NotifyCh reliably wakes the only worker.
+	// One shard here; TestPostgresStreamBroker_UseNotify_WakesWorkerOfAnyShard
+	// covers several.
 	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{
 		DSN:                    getPostgresConnString(t),
 		NumShards:              1,
@@ -1250,6 +1252,90 @@ func TestPostgresStreamBroker_UseNotify_WakesIdleWorker(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		require.True(t, publishAndWait(2*time.Second, fmt.Sprintf("publish #%d", i)),
 			"NOTIFY did not wake idle worker on publish #%d within 2s", i)
+	}
+}
+
+// TestPostgresStreamBroker_UseNotify_WakesWorkerOfAnyShard verifies that
+// with several shards LISTEN/NOTIFY wakes the worker owning the published
+// channel, whichever shard that is. A NOTIFY does not name the shard, so
+// every worker has to be woken.
+//
+// Same design as TestPostgresStreamBroker_UseNotify_WakesIdleWorker:
+// PollInterval is far above the test window, so a publication delivered
+// within seconds was NOTIFY-driven.
+func TestPostgresStreamBroker_UseNotify_WakesWorkerOfAnyShard(t *testing.T) {
+	t.Parallel()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+
+	const numShards = 8
+	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{
+		DSN:                    getPostgresConnString(t),
+		NumShards:              numShards,
+		BinaryData:             true,
+		CleanupInterval:        500 * time.Millisecond,
+		PartitionLookaheadDays: 1,
+		PartitionRetentionDays: 1,
+		UseNotify:              true,
+		Outbox: OutboxConfig{
+			PollInterval: 30 * time.Second,
+			BatchSize:    100,
+		},
+	})
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	require.NoError(t, e.EnsureSchema(ctx))
+
+	// One channel per shard, so every worker gets a publication of its own.
+	channels := make([]string, 0, numShards)
+	seen := make(map[int]bool, numShards)
+	for i := 0; len(channels) < numShards; i++ {
+		ch := fmt.Sprintf("test_notify_any_shard_%d", i)
+		if shard := pgshard.Of(ch, numShards); !seen[shard] {
+			seen[shard] = true
+			channels = append(channels, ch)
+		}
+	}
+
+	delivered := make(chan string, 4*numShards)
+	handler := &testBrokerEventHandler{
+		HandlePublicationFunc: func(ch string, pub *centrifuge.Publication, sp centrifuge.StreamPosition, delta bool, prevPub *centrifuge.Publication) error {
+			select {
+			case delivered <- ch:
+			default:
+			}
+			return nil
+		},
+	}
+	require.NoError(t, e.RegisterBrokerEventHandler(handler))
+	require.NoError(t, node.Run())
+	t.Cleanup(func() {
+		_ = e.Close(ctx)
+		_ = node.Shutdown(ctx)
+	})
+
+	require.Eventually(t, e.notifyListenerReady.Load,
+		10*time.Second, 50*time.Millisecond,
+		"notification listener did not bind LISTEN")
+
+	// Two rounds: the first also covers workers still in their initial
+	// drain, the second finds every worker idle.
+	for round := 1; round <= 2; round++ {
+		for _, channel := range channels {
+			_, err := e.Publish(channel, []byte("ping"), centrifuge.PublishOptions{
+				HistoryTTL:  10 * time.Minute,
+				HistorySize: 10,
+			})
+			require.NoError(t, err)
+			select {
+			case got := <-delivered:
+				require.Equal(t, channel, got)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("round %d: NOTIFY did not wake the worker of shard %d (channel %s) within 5s",
+					round, pgshard.Of(channel, numShards), channel)
+			}
+		}
 	}
 }
 

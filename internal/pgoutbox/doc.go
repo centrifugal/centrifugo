@@ -51,6 +51,11 @@
 // LISTEN/NOTIFY loop. It must be a send-only channel from the poll loop's
 // perspective. The caller owns the channel and its sender side.
 //
+// Each Worker needs its own NotifyCh. A signal on a channel is received by
+// exactly one goroutine, so workers sharing a channel would be woken one at
+// a time, at random, while the worker owning the new rows keeps waiting for
+// PollInterval. Notifier provides one channel per worker and wakes them all.
+//
 // NotifyCh must NEVER be closed. A closed channel fires immediately in
 // select statements and would cause the worker to spin. A nil channel is
 // fine — a nil case in select is runtime-inert (blocks forever, never

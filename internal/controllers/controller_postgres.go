@@ -149,7 +149,7 @@ type PostgresController struct {
 	poolsOnce    sync.Once
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{}
+	notifier     *pgoutbox.Notifier
 	// wg tracks the goroutines started by RegisterControlEventHandler.
 	wg sync.WaitGroup
 
@@ -202,7 +202,7 @@ func NewPostgresController(node *centrifuge.Node, conf PostgresControllerConfig)
 		closeCh:    make(chan struct{}),
 		cancelCtx:  cancelCtx,
 		cancelFunc: cancelFunc,
-		notifyCh:   make(chan struct{}, 1),
+		notifier:   pgoutbox.NewNotifier(conf.NumShards),
 		readPool:   conf.ReadPool,
 	}
 
@@ -513,7 +513,7 @@ func (c *PostgresController) runOutboxWorker(shardIdx int, initialCursor int64) 
 		Pool:         c.getReadPool(),
 		ShardIDs:     []int{shardIdx},
 		PollInterval: c.conf.PollInterval,
-		NotifyCh:     c.notifyCh,
+		NotifyCh:     c.notifier.C(shardIdx),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
@@ -532,7 +532,7 @@ func (c *PostgresController) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  c.names.notifyChannel,
-		NotifyCh: c.notifyCh,
+		Notifier: c.notifier,
 		ErrorFn:  c.logError,
 		OnReady:  func() { c.notifyListenerReady.Store(true) },
 	}

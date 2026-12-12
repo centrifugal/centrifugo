@@ -32,6 +32,7 @@ import (
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 	"github.com/centrifugal/centrifugo/v6/internal/pgemptymeta"
+	"github.com/centrifugal/centrifugo/v6/internal/pgoutbox"
 	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgshard"
 
@@ -352,7 +353,7 @@ type PostgresStreamBroker struct {
 	running      atomic.Bool
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{}
+	notifier     *pgoutbox.Notifier // nil when UseNotify is false
 	sampler      *metricsSampler
 	emptyMeta    *pgemptymeta.Lazy
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
@@ -468,7 +469,7 @@ func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig
 		})
 	})
 	if conf.UseNotify {
-		b.notifyCh = make(chan struct{}, 1)
+		b.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
 			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
 			if err != nil {
