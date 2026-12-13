@@ -34,6 +34,10 @@ func (c Config) Validate() error {
 		return err
 	}
 
+	if err := validateHTTP2ExtendedConnect(c); err != nil {
+		return err
+	}
+
 	if c.Client.Proxy.Connect.Enabled {
 		if err := validateProxy("default", c.Client.Proxy.Connect.Proxy); err != nil {
 			return fmt.Errorf("in client.proxy.connect: %v", err)
@@ -209,6 +213,27 @@ func (c Config) Validate() error {
 
 var namePattern = "^[-a-zA-Z0-9_.]{2,}$"
 var nameRe = regexp.MustCompile(namePattern)
+
+// goDebugExtendedConnect is how Go's HTTP/2 server enables Extended CONNECT,
+// which WebSocket over HTTP/2 needs. Go reads it once at process start.
+const goDebugExtendedConnect = "http2xconnect=1"
+
+// validateHTTP2ExtendedConnect: WebSocket over HTTP/2 enabled by an option
+// needs Go's HTTP/2 server to announce Extended CONNECT, which only GODEBUG
+// does. GODEBUG alone enables it for every WebSocket endpoint, as before the
+// options existed.
+func validateHTTP2ExtendedConnect(c Config) error {
+	if tools.GoDebugHas(goDebugExtendedConnect) {
+		return nil
+	}
+	if !c.WebSocket.Disabled && c.WebSocket.HTTP2ExtendedConnect {
+		return errors.New("websocket.http2_extended_connect needs the GODEBUG=" + goDebugExtendedConnect + " environment variable")
+	}
+	if c.UniWS.Enabled && c.UniWS.HTTP2ExtendedConnect {
+		return errors.New("uni_websocket.http2_extended_connect needs the GODEBUG=" + goDebugExtendedConnect + " environment variable")
+	}
+	return nil
+}
 
 func validateNamespace(ns configtypes.ChannelNamespace, globalHistoryMetaTTL configtypes.Duration, proxyNames []string, cfg Config) error {
 	name := ns.Name
