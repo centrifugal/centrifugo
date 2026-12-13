@@ -220,11 +220,7 @@ func (h *Executor) Publish(ctx context.Context, cmd *PublishRequest) *PublishRes
 		data = cmd.Data
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -332,14 +328,7 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 				return
 			}
 
-			_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-			if err != nil {
-				respError := ErrorInternal
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(err).Str("channel", ch).Msg("error getting options for channel")
-				responses[i] = &PublishResponse{Error: respError}
-				return
-			}
+			_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 			if !found {
 				respError := ErrorUnknownChannel
 				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
@@ -414,11 +403,7 @@ func (h *Executor) Subscribe(_ context.Context, cmd *SubscribeRequest) *Subscrib
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(channel)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(channel)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -476,7 +461,7 @@ func (h *Executor) Subscribe(_ context.Context, cmd *SubscribeRequest) *Subscrib
 		info = decoded
 	}
 
-	err = h.node.Subscribe(user, channel,
+	err := h.node.Subscribe(user, channel,
 		centrifuge.WithSubscribeData(data),
 		centrifuge.WithSubscribeClient(cmd.Client),
 		centrifuge.WithSubscribeSession(cmd.Session),
@@ -518,17 +503,13 @@ func (h *Executor) Unsubscribe(_ context.Context, cmd *UnsubscribeRequest) *Unsu
 		resp.Error = ErrorBadRequest
 		return resp
 	}
-	_, _, _, found, err := h.cfgContainer.ChannelOptions(channel)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, _, found := h.cfgContainer.ChannelOptions(channel)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
 	}
 
-	err = h.node.Unsubscribe(user, channel, centrifuge.WithUnsubscribeClient(cmd.Client), centrifuge.WithUnsubscribeSession(cmd.Session))
+	err := h.node.Unsubscribe(user, channel, centrifuge.WithUnsubscribeClient(cmd.Client), centrifuge.WithUnsubscribeSession(cmd.Session))
 	if err != nil {
 		logAPIError(err).Str("channel", channel).Str("user", user).Msg("error unsubscribing user from channel")
 		resp.Error = toAPIErr(err)
@@ -607,11 +588,7 @@ func (h *Executor) Presence(_ context.Context, cmd *PresenceRequest) *PresenceRe
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -659,11 +636,7 @@ func (h *Executor) PresenceStats(_ context.Context, cmd *PresenceStatsRequest) *
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -703,11 +676,7 @@ func (h *Executor) History(_ context.Context, cmd *HistoryRequest) *HistoryRespo
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -787,11 +756,7 @@ func (h *Executor) HistoryRemove(_ context.Context, cmd *HistoryRemoveRequest) *
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -803,7 +768,7 @@ func (h *Executor) HistoryRemove(_ context.Context, cmd *HistoryRemoveRequest) *
 		return resp
 	}
 
-	err = h.node.RemoveHistory(ch)
+	err := h.node.RemoveHistory(ch)
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error removing history for channel")
 		resp.Error = toAPIErr(err)
@@ -925,11 +890,7 @@ func (h *Executor) MapPublish(ctx context.Context, cmd *MapPublishRequest) *MapP
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1013,11 +974,7 @@ func (h *Executor) MapRemove(ctx context.Context, cmd *MapRemoveRequest) *MapRem
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1063,11 +1020,7 @@ func (h *Executor) MapReadState(ctx context.Context, cmd *MapReadStateRequest) *
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1137,11 +1090,7 @@ func (h *Executor) MapReadStream(ctx context.Context, cmd *MapReadStreamRequest)
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1210,11 +1159,7 @@ func (h *Executor) MapStats(ctx context.Context, cmd *MapStatsRequest) *MapStats
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1253,11 +1198,7 @@ func (h *Executor) MapClear(ctx context.Context, cmd *MapClearRequest) *MapClear
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1268,7 +1209,7 @@ func (h *Executor) MapClear(ctx context.Context, cmd *MapClearRequest) *MapClear
 		return resp
 	}
 
-	err = h.node.MapClear(ctx, ch, centrifuge.MapClearOptions{})
+	err := h.node.MapClear(ctx, ch, centrifuge.MapClearOptions{})
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error in map clear")
 		resp.Error = toAPIErr(err)
@@ -1293,11 +1234,7 @@ func (h *Executor) SharedPollPublish(ctx context.Context, cmd *SharedPollPublish
 		return resp
 	}
 
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 	if !found {
 		resp.Error = ErrorUnknownChannel
 		return resp
@@ -1330,7 +1267,7 @@ func (h *Executor) SharedPollPublish(ctx context.Context, cmd *SharedPollPublish
 		return resp
 	}
 
-	err = h.node.SharedPollPublish(ctx, ch, cmd.Key, cmd.Version, cmd.Epoch, data)
+	err := h.node.SharedPollPublish(ctx, ch, cmd.Key, cmd.Version, cmd.Epoch, data)
 	if err != nil {
 		logAPIError(err).Str("channel", ch).Msg("error in shared poll publish")
 		resp.Error = toAPIErr(err)

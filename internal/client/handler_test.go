@@ -1762,8 +1762,8 @@ func buildSharedPollDispatch(
 	handlers map[string]centrifuge.SharedPollHandler,
 ) func(ctx context.Context, event centrifuge.SharedPollEvent) (centrifuge.SharedPollResult, error) {
 	return func(ctx context.Context, event centrifuge.SharedPollEvent) (centrifuge.SharedPollResult, error) {
-		_, _, chOpts, found, err := cfgContainer.ChannelOptions(event.Channel)
-		if err != nil || !found {
+		_, _, chOpts, found := cfgContainer.ChannelOptions(event.Channel)
+		if !found {
 			return centrifuge.SharedPollResult{}, centrifuge.ErrorInternal
 		}
 		proxyName := chOpts.SharedPoll.ProxyName

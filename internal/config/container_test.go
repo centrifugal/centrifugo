@@ -248,11 +248,9 @@ func TestValidChannelName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, rest, chOpts, found, err := container.ChannelOptions(tt.channel)
-			require.NoError(t, err)
+			_, rest, chOpts, found := container.ChannelOptions(tt.channel)
 			require.True(t, found)
-			valid, err := container.ValidChannelName(tt.channel, rest, chOpts)
-			require.NoError(t, err)
+			valid := container.ValidChannelName(tt.channel, rest, chOpts)
 			require.Equal(t, tt.valid, valid)
 		})
 	}
@@ -294,7 +292,7 @@ func BenchmarkContainer_ChannelOptions(b *testing.B) {
 		for pb.Next() {
 			i++
 			ch := channels[i%numNamespaces]
-			nsName, _, _, ok, _ := c.ChannelOptions(ch)
+			nsName, _, _, ok := c.ChannelOptions(ch)
 			if !ok {
 				b.Fatal("ns not found")
 			}
@@ -321,14 +319,12 @@ func TestPublicationDataFormatInheritance(t *testing.T) {
 		require.NoError(t, err)
 
 		// Channel without namespace should use global format
-		_, _, chOpts, ok, err := container.ChannelOptions("mychannel")
-		require.NoError(t, err)
+		_, _, chOpts, ok := container.ChannelOptions("mychannel")
 		require.True(t, ok)
 		require.Equal(t, "json", chOpts.PublicationDataFormat)
 
 		// Namespace without explicit format should inherit global
-		_, _, chOpts, ok, err = container.ChannelOptions("test:mychannel")
-		require.NoError(t, err)
+		_, _, chOpts, ok = container.ChannelOptions("test:mychannel")
 		require.True(t, ok)
 		require.Equal(t, "json", chOpts.PublicationDataFormat)
 	})
@@ -348,8 +344,7 @@ func TestPublicationDataFormatInheritance(t *testing.T) {
 		require.NoError(t, err)
 
 		// Namespace with explicit format should use its own
-		_, _, chOpts, ok, err := container.ChannelOptions("test:mychannel")
-		require.NoError(t, err)
+		_, _, chOpts, ok := container.ChannelOptions("test:mychannel")
 		require.True(t, ok)
 		require.Equal(t, "binary", chOpts.PublicationDataFormat)
 	})
@@ -369,8 +364,7 @@ func TestPublicationDataFormatInheritance(t *testing.T) {
 		require.NoError(t, err)
 
 		// Should use empty string (default behavior)
-		_, _, chOpts, ok, err := container.ChannelOptions("test:mychannel")
-		require.NoError(t, err)
+		_, _, chOpts, ok := container.ChannelOptions("test:mychannel")
 		require.True(t, ok)
 		require.Equal(t, "", chOpts.PublicationDataFormat)
 	})
@@ -418,27 +412,25 @@ func TestChannelOptionsRef(t *testing.T) {
 	// The same options as ChannelOptions, the inherited global publication
 	// data format included.
 	for _, ch := range []string{"test:1", "mychannel"} {
-		ref, ok, err := container.ChannelOptionsRef(ch)
-		require.NoError(t, err)
+		ref, ok := container.ChannelOptionsRef(ch)
 		require.True(t, ok)
-		_, _, chOpts, _, _ := container.ChannelOptions(ch)
+		_, _, chOpts, _ := container.ChannelOptions(ch)
 		require.Equal(t, chOpts, *ref)
 		require.Equal(t, "json", ref.PublicationDataFormat)
 	}
 
-	_, ok, err := container.ChannelOptionsRef("unknown:1")
-	require.NoError(t, err)
+	_, ok := container.ChannelOptionsRef("unknown:1")
 	require.False(t, ok)
 
 	t.Run("channels of a namespace share the options", func(t *testing.T) {
-		first, _, _ := container.ChannelOptionsRef("test:1")
-		second, _, _ := container.ChannelOptionsRef("test:2")
+		first, _ := container.ChannelOptionsRef("test:1")
+		second, _ := container.ChannelOptionsRef("test:2")
 		require.Same(t, first, second)
 	})
 
 	t.Run("reload", func(t *testing.T) {
 		container := newContainer(t, 10)
-		before, _, _ := container.ChannelOptionsRef("test:1")
+		before, _ := container.ChannelOptionsRef("test:1")
 
 		cfg := container.Config()
 		// A copy of the namespaces: Config shares them with the live config.
@@ -446,7 +438,7 @@ func TestChannelOptionsRef(t *testing.T) {
 		cfg.Channel.Namespaces[0].HistorySize = 20
 		require.NoError(t, container.Reload(cfg))
 
-		after, _, _ := container.ChannelOptionsRef("test:1")
+		after, _ := container.ChannelOptionsRef("test:1")
 		require.Equal(t, 20, after.HistorySize)
 		// Options handed out before the reload are left as they were.
 		require.Equal(t, 10, before.HistorySize)
@@ -474,7 +466,7 @@ func BenchmarkContainer_ChannelOptionsRef(b *testing.B) {
 		i := 0
 		for pb.Next() {
 			i++
-			if _, ok, _ := c.ChannelOptionsRef(channels[i%numNamespaces]); !ok {
+			if _, ok := c.ChannelOptionsRef(channels[i%numNamespaces]); !ok {
 				b.Fatal("ns not found")
 			}
 		}
@@ -498,7 +490,7 @@ func BenchmarkContainer_ChannelOptionsRefManyChannels(b *testing.B) {
 		i := 0
 		for pb.Next() {
 			i++
-			if _, ok, _ := c.ChannelOptionsRef(channels[i%len(channels)]); !ok {
+			if _, ok := c.ChannelOptionsRef(channels[i%len(channels)]); !ok {
 				b.Fatal("ns not found")
 			}
 		}
@@ -524,9 +516,9 @@ func TestChannelOptionsLookupAllocs(t *testing.T) {
 	}
 	i := 0
 	allocs := testing.AllocsPerRun(500, func() {
-		_, ok, _ := container.ChannelOptionsRef(channels[i%len(channels)])
+		_, ok := container.ChannelOptionsRef(channels[i%len(channels)])
 		require.True(t, ok)
-		_, _, _, ok, _ = container.ChannelOptions(channels[i%len(channels)])
+		_, _, _, ok = container.ChannelOptions(channels[i%len(channels)])
 		require.True(t, ok)
 		i++
 	})
@@ -565,8 +557,7 @@ func TestChannelOptionsMatchNamespaceSearch(t *testing.T) {
 			wantOpts.PublicationDataFormat = prepared.Channel.PublicationDataFormat
 		}
 
-		nsName, rest, chOpts, ok, err := container.ChannelOptions(ch)
-		require.NoError(t, err)
+		nsName, rest, chOpts, ok := container.ChannelOptions(ch)
 		require.Equal(t, wantNs, nsName, "channel %q", ch)
 		require.Equal(t, wantRest, rest, "channel %q", ch)
 		require.Equal(t, wantOk, ok, "channel %q", ch)

@@ -770,8 +770,8 @@ func nodeWithMapSupport(cfgContainer *config.Container) *centrifuge.Node {
 	n, err := centrifuge.New(centrifuge.Config{
 		Map: centrifuge.MapConfig{
 			GetMapChannelOptions: func(channel string) centrifuge.MapChannelOptions {
-				_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
-				if err != nil || !ok {
+				_, _, chOpts, ok := cfgContainer.ChannelOptions(channel)
+				if !ok {
 					return centrifuge.MapChannelOptions{}
 				}
 				var mode centrifuge.MapMode

@@ -615,10 +615,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 
 	if len(claims.Subs) > 0 {
 		for ch, v := range claims.Subs {
-			_, _, chOpts, found, err := verifier.cfgContainer.ChannelOptions(ch)
-			if err != nil {
-				return ConnectToken{}, err
-			}
+			_, _, chOpts, found := verifier.cfgContainer.ChannelOptions(ch)
 			if !found {
 				return ConnectToken{}, centrifuge.ErrorUnknownChannel
 			}
@@ -682,10 +679,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		}
 	} else if len(claims.Channels) > 0 {
 		for _, ch := range claims.Channels {
-			_, _, chOpts, found, err := verifier.cfgContainer.ChannelOptions(ch)
-			if err != nil {
-				return ConnectToken{}, err
-			}
+			_, _, chOpts, found := verifier.cfgContainer.ChannelOptions(ch)
 			if !found {
 				return ConnectToken{}, centrifuge.ErrorUnknownChannel
 			}
@@ -791,10 +785,7 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 		return SubscribeToken{}, fmt.Errorf("%w: channel claim is required for subscription JWT", ErrInvalidToken)
 	}
 
-	_, _, chOpts, found, err := verifier.cfgContainer.ChannelOptions(claims.Channel)
-	if err != nil {
-		return SubscribeToken{}, err
-	}
+	_, _, chOpts, found := verifier.cfgContainer.ChannelOptions(claims.Channel)
 	if !found {
 		return SubscribeToken{}, centrifuge.ErrorUnknownChannel
 	}

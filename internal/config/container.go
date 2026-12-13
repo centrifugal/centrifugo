@@ -2,11 +2,12 @@ package config
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
-	"unicode"
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 )
 
 // Container wraps configuration providing sync access, reload and compilation of required parts.
@@ -114,9 +115,9 @@ func (n *Container) namespaceName(config *Config, ch string) (string, string) {
 var noChannelOptions configtypes.ChannelOptions
 
 // ChannelOptions returns channel options for channel using current channel config.
-func (n *Container) ChannelOptions(ch string) (string, string, configtypes.ChannelOptions, bool, error) {
+func (n *Container) ChannelOptions(ch string) (string, string, configtypes.ChannelOptions, bool) {
 	nsName, rest, chOpts, ok := n.channelOptions(ch)
-	return nsName, rest, *chOpts, ok, nil
+	return nsName, rest, *chOpts, ok
 }
 
 // ChannelOptionsRef is ChannelOptions for hot paths. It returns the options by
@@ -124,9 +125,9 @@ func (n *Container) ChannelOptions(ch string) (string, string, configtypes.Chann
 // stack space in every frame it passes through - enough for a goroutine which
 // starts on a small stack to have to grow it. The options are shared and must
 // not be modified.
-func (n *Container) ChannelOptionsRef(ch string) (*configtypes.ChannelOptions, bool, error) {
+func (n *Container) ChannelOptionsRef(ch string) (*configtypes.ChannelOptions, bool) {
 	_, _, chOpts, ok := n.channelOptions(ch)
-	return chOpts, ok, nil
+	return chOpts, ok
 }
 
 // channelOptions finds the options of the channel's namespace among the ones
@@ -145,24 +146,12 @@ func (n *Container) channelOptions(ch string) (string, string, *configtypes.Chan
 // channel options. When channel_regex is set it's matched against rest - the part
 // of the channel which follows the namespace, as returned by ChannelOptions. When
 // no channel_regex is set the channel must only contain ASCII characters.
-func (n *Container) ValidChannelName(ch string, rest string, chOpts configtypes.ChannelOptions) (bool, error) {
+func (n *Container) ValidChannelName(ch string, rest string, chOpts configtypes.ChannelOptions) bool {
 	if chOpts.ChannelRegex != "" {
-		if !chOpts.Compiled.CompiledChannelRegex.MatchString(rest) {
-			return false, nil
-		}
-	} else if !isASCII(ch) {
-		return false, nil
+		return chOpts.Compiled.CompiledChannelRegex.MatchString(rest)
 	}
-	return true, nil
-}
 
-func isASCII(s string) bool {
-	for _, c := range s {
-		if c > unicode.MaxASCII {
-			return false
-		}
-	}
-	return true
+	return tools.IsASCII(ch)
 }
 
 // NumNamespaces returns number of configured namespaces.
@@ -245,12 +234,7 @@ func (n *Container) UserAllowed(ch string, user string) bool {
 		return parts[len(parts)-1] == user
 	}
 	allowedUsers := strings.Split(parts[len(parts)-1], userSeparator)
-	for _, allowedUser := range allowedUsers {
-		if user == allowedUser {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedUsers, user)
 }
 
 // rpcNamespaceName returns rpc namespace name from channel if exists.

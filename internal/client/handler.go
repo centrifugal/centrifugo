@@ -208,8 +208,8 @@ func (h *Handler) Setup() error {
 		}
 		cfgContainer := h.cfgContainer
 		h.node.OnSharedPoll(func(ctx context.Context, event centrifuge.SharedPollEvent) (centrifuge.SharedPollResult, error) {
-			_, _, chOpts, found, err := cfgContainer.ChannelOptions(event.Channel)
-			if err != nil || !found {
+			_, _, chOpts, found := cfgContainer.ChannelOptions(event.Channel)
+			if !found {
 				return centrifuge.SharedPollResult{}, centrifuge.ErrorInternal
 			}
 			proxyName := chOpts.SharedPoll.ProxyName
@@ -503,11 +503,7 @@ func (h *Handler) OnClientConnecting(
 	// Automatically subscribe on personal server-side channel.
 	if credentials != nil && cfg.Client.SubscribeToUserPersonalChannel.Enabled && credentials.UserID != "" {
 		personalChannel := h.cfgContainer.PersonalChannel(credentials.UserID)
-		_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(personalChannel)
-		if err != nil {
-			log.Error().Err(err).Str("channel", personalChannel).Msg("error getting personal channel options")
-			return centrifuge.ConnectReply{}, err
-		}
+		_, _, chOpts, found := h.cfgContainer.ChannelOptions(personalChannel)
 		if !found {
 			log.Info().Str("channel", personalChannel).Msg("subscribe unknown personal channel")
 			return centrifuge.ConnectReply{}, centrifuge.ErrorUnknownChannel
@@ -533,11 +529,7 @@ func (h *Handler) OnClientConnecting(
 		// Subscribe only to channels client has permission to, so that it could theoretically
 		// just use client-side subscriptions to achieve the same.
 		for _, ch := range e.Channels {
-			_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-			if err != nil {
-				log.Error().Err(err).Str("channel", ch).Msg("error getting channel options")
-				return centrifuge.ConnectReply{}, err
-			}
+			_, rest, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 			if !found {
 				log.Info().Str("channel", ch).Msg("subscribe unknown channel")
 				return centrifuge.ConnectReply{}, centrifuge.DisconnectBadRequest
@@ -553,10 +545,7 @@ func (h *Handler) OnClientConnecting(
 				userID = credentials.UserID
 			}
 
-			validChannelName, err := h.cfgContainer.ValidChannelName(ch, rest, chOpts)
-			if err != nil {
-				return centrifuge.ConnectReply{}, centrifuge.ErrorInternal
-			}
+			validChannelName := h.cfgContainer.ValidChannelName(ch, rest, chOpts)
 
 			// Channels authorized by a subscribe proxy or a subscribe stream proxy are
 			// never subscribed here: only the proxy decides on them. Subscriptions
@@ -606,11 +595,7 @@ func (h *Handler) OnClientConnecting(
 		if opts.AutoCacheRecover || !opts.EnableRecovery {
 			continue
 		}
-		_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-		if err != nil {
-			log.Error().Err(err).Str("channel", ch).Msg("error getting channel options")
-			return centrifuge.ConnectReply{}, err
-		}
+		_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 		if found && chOpts.AutoCacheRecover && opts.RecoveryMode == centrifuge.RecoveryModeCache {
 			opts.AutoCacheRecover = true
 			subscriptions[ch] = opts
@@ -714,11 +699,7 @@ type SubRefreshExtra struct {
 // OnSubRefresh ...
 func (h *Handler) OnSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefreshHandlerFunc, e centrifuge.SubRefreshEvent) (centrifuge.SubRefreshReply, SubRefreshExtra, error) {
 	if e.Token == "" && subRefreshProxyHandler != nil {
-		_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-		if err != nil {
-			log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-			return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, err
-		}
+		_, _, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 		if !found {
 			log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("sub refresh unknown channel")
 			return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.ErrorUnknownChannel
@@ -775,11 +756,7 @@ func isSubscriptionTypeAllowed(subType centrifuge.SubscriptionType, configuredTy
 }
 
 func (h *Handler) validateChannelName(c Client, rest string, chOpts configtypes.ChannelOptions, channel string) error {
-	ok, err := h.cfgContainer.ValidChannelName(channel, rest, chOpts)
-	if err != nil {
-		log.Info().Err(err).Str("channel", channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error checking channel name")
-		return centrifuge.ErrorInternal
-	}
+	ok := h.cfgContainer.ValidChannelName(channel, rest, chOpts)
 	if !ok {
 		log.Info().Str("channel", channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("invalid channel name")
 		return centrifuge.ErrorBadRequest
@@ -799,16 +776,12 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorUnknownChannel
 	}
 
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Info().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.SubscribeReply{}, SubscribeExtra{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("subscribe unknown channel")
 		return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.SubscribeReply{}, SubscribeExtra{}, err
 	}
 
@@ -956,16 +929,12 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 func (h *Handler) OnPublish(c Client, e centrifuge.PublishEvent, publishProxyHandler proxy.PublishHandlerFunc) (centrifuge.PublishReply, error) {
 	cfg := h.cfgContainer.ConfigRef()
 
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.PublishReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("publish unknown channel")
 		return centrifuge.PublishReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.PublishReply{}, err
 	}
 
@@ -998,7 +967,7 @@ func (h *Handler) OnPublish(c Client, e centrifuge.PublishEvent, publishProxyHan
 		publisher, ok := storage["stream_publisher_"+e.Channel].(proxy.StreamPublishFunc)
 		release(storage)
 		if ok {
-			err = publisher(e.Data)
+			err := publisher(e.Data)
 			if err != nil {
 				return centrifuge.PublishReply{}, err
 			}
@@ -1062,16 +1031,12 @@ func validateSharedPollRefreshData(channel string, format string, items []centri
 func (h *Handler) OnMapPublish(c Client, e centrifuge.MapPublishEvent, mapPublishProxyHandler proxy.MapPublishHandlerFunc) (centrifuge.MapPublishReply, error) {
 	cfg := h.cfgContainer.ConfigRef()
 
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.MapPublishReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("map publish unknown channel")
 		return centrifuge.MapPublishReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.MapPublishReply{}, err
 	}
 
@@ -1133,16 +1098,12 @@ func (h *Handler) OnMapPublish(c Client, e centrifuge.MapPublishEvent, mapPublis
 func (h *Handler) OnMapRemove(c Client, e centrifuge.MapRemoveEvent, mapRemoveProxyHandler proxy.MapRemoveHandlerFunc) (centrifuge.MapRemoveReply, error) {
 	cfg := h.cfgContainer.ConfigRef()
 
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.MapRemoveReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("map remove unknown channel")
 		return centrifuge.MapRemoveReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.MapRemoveReply{}, err
 	}
 
@@ -1192,11 +1153,7 @@ func (h *Handler) OnMapRemove(c Client, e centrifuge.MapRemoveEvent, mapRemovePr
 // into a single sub_refresh frame on reconnect replay) — every batch's
 // signature must verify independently or the whole request is rejected.
 func (h *Handler) OnTrack(c Client, e centrifuge.TrackEvent) (centrifuge.TrackReply, error) {
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.TrackReply{}, err
-	}
+	_, _, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("keyed track unknown channel")
 		return centrifuge.TrackReply{}, centrifuge.ErrorUnknownChannel
@@ -1306,16 +1263,12 @@ func (h *Handler) hasAccessToPresence(c Client, channel string, chOpts configtyp
 
 // OnPresence ...
 func (h *Handler) OnPresence(c Client, e centrifuge.PresenceEvent) (centrifuge.PresenceReply, error) {
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.PresenceReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("presence for unknown channel")
 		return centrifuge.PresenceReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.PresenceReply{}, err
 	}
 	if !chOpts.Presence {
@@ -1334,16 +1287,12 @@ func (h *Handler) OnPresence(c Client, e centrifuge.PresenceEvent) (centrifuge.P
 
 // OnPresenceStats ...
 func (h *Handler) OnPresenceStats(c Client, e centrifuge.PresenceStatsEvent) (centrifuge.PresenceStatsReply, error) {
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.PresenceStatsReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("presence stats for unknown channel")
 		return centrifuge.PresenceStatsReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.PresenceStatsReply{}, err
 	}
 	if !chOpts.Presence {
@@ -1373,16 +1322,12 @@ func (h *Handler) hasAccessToHistory(c Client, channel string, chOpts configtype
 
 // OnHistory ...
 func (h *Handler) OnHistory(c Client, e centrifuge.HistoryEvent) (centrifuge.HistoryReply, error) {
-	_, rest, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
-	if err != nil {
-		log.Error().Err(err).Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("error getting channel options")
-		return centrifuge.HistoryReply{}, err
-	}
+	_, rest, chOpts, found := h.cfgContainer.ChannelOptions(e.Channel)
 	if !found {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("history for unknown channel")
 		return centrifuge.HistoryReply{}, centrifuge.ErrorUnknownChannel
 	}
-	if err = h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
+	if err := h.validateChannelName(c, rest, chOpts, e.Channel); err != nil {
 		return centrifuge.HistoryReply{}, err
 	}
 	if chOpts.HistorySize <= 0 || chOpts.HistoryTTL <= 0 {

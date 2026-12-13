@@ -40,8 +40,8 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.HistoryMaxPublicationLimit = appCfg.Client.HistoryMaxPublicationLimit
 	cfg.RecoveryMaxPublicationLimit = appCfg.Client.RecoveryMaxPublicationLimit
 	cfg.Map.GetMapChannelOptions = func(channel string) centrifuge.MapChannelOptions {
-		_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
-		if err != nil || !ok {
+		_, _, chOpts, ok := cfgContainer.ChannelOptions(channel)
+		if !ok {
 			return centrifuge.MapChannelOptions{}
 		}
 		var mode centrifuge.MapMode
@@ -79,8 +79,8 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	if hasSharedPoll {
 		cfg.SharedPoll.ConcurrencyLimit = appCfg.SharedPoll.ConcurrencyLimit
 		cfg.SharedPoll.GetSharedPollChannelOptions = func(channel string) (centrifuge.SharedPollChannelOptions, bool) {
-			_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
-			if err != nil || !ok {
+			_, _, chOpts, ok := cfgContainer.ChannelOptions(channel)
+			if !ok {
 				return centrifuge.SharedPollChannelOptions{}, false
 			}
 			if chOpts.SubscriptionType != "shared_poll" {

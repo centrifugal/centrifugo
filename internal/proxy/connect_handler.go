@@ -138,10 +138,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 				reply.Subscriptions = make(map[string]centrifuge.SubscribeOptions, len(result.Channels))
 			}
 			for _, ch := range result.Channels {
-				_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-				if err != nil {
-					return centrifuge.ConnectReply{}, ConnectExtra{}, err
-				}
+				_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 				if !found {
 					log.Warn().Str("client", e.ClientID).Str("channel", ch).Msg("unknown channel in connect result channels")
 					return centrifuge.ConnectReply{}, ConnectExtra{}, centrifuge.ErrorUnknownChannel
@@ -171,10 +168,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 					// A JSON null: subscribe with default options, as with {}.
 					options = &proxyproto.SubscribeOptions{}
 				}
-				_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-				if err != nil {
-					return centrifuge.ConnectReply{}, ConnectExtra{}, err
-				}
+				_, _, chOpts, found := h.cfgContainer.ChannelOptions(ch)
 				if !found {
 					log.Warn().Str("client", e.ClientID).Str("channel", ch).Msg("unknown channel in connect result subs")
 					return centrifuge.ConnectReply{}, ConnectExtra{}, centrifuge.ErrorUnknownChannel

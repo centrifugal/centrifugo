@@ -257,8 +257,8 @@ func NatsBroker(node *centrifuge.Node, cfgContainer *config.Container) (*natsbro
 // checked: raw mode has always passed on messages without data.
 func rawModeDataCheck(cfgContainer *config.Container) func(channel string, data []byte) error {
 	return func(channel string, data []byte) error {
-		chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
-		if err != nil || !ok {
+		chOpts, ok := cfgContainer.ChannelOptionsRef(channel)
+		if !ok {
 			return nil
 		}
 		switch chOpts.PublicationDataFormat {
