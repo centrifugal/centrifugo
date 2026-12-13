@@ -36,6 +36,10 @@ const connectUrlParam = "cf_connect"
 
 const streamWriteTimeout = time.Second
 
+// defaultMaxRequestBodySize is used when MaxRequestBodySize is not positive,
+// the same value as the configuration default.
+const defaultMaxRequestBodySize = 65536
+
 // SSE event framing written around each message.
 var (
 	sseDataPrefix = []byte("data: ")
@@ -64,6 +68,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if r.Method == http.MethodPost {
 		maxBytesSize := h.config.MaxRequestBodySize
+		if maxBytesSize <= 0 {
+			maxBytesSize = defaultMaxRequestBodySize
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBytesSize))
 		connectRequestData, err := io.ReadAll(r.Body)
 		if err != nil {

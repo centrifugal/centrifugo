@@ -198,3 +198,26 @@ func TestUnidirectionalHTTPStream(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 }
+
+func TestUnidirectionalHTTPStreamNonPositiveMaxRequestBodySize(t *testing.T) {
+	t.Parallel()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+
+	for _, size := range []int{-1, 0} {
+		handler := NewHandler(node, configtypes.UniHTTPStream{MaxRequestBodySize: size}, centrifuge.PingPongConfig{})
+
+		// A small body is read and parsed, so invalid JSON gives 400, not 413.
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("invalid-json"))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusBadRequest, rec.Code, "max_request_body_size %d", size)
+
+		// The default limit (65536 bytes) still applies.
+		req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat(" ", 65537)))
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, "max_request_body_size %d", size)
+	}
+}

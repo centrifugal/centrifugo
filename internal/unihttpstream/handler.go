@@ -31,6 +31,10 @@ func NewHandler(n *centrifuge.Node, c Config, pingPong centrifuge.PingPongConfig
 
 const streamWriteTimeout = time.Second
 
+// defaultMaxRequestBodySize is used when MaxRequestBodySize is not positive,
+// the same value as the configuration default.
+const defaultMaxRequestBodySize = 65536
+
 // newline separates messages in the stream.
 var newline = []byte("\n")
 
@@ -55,6 +59,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req := &protocol.ConnectRequest{}
 
 	maxBytesSize := int64(h.config.MaxRequestBodySize)
+	if maxBytesSize <= 0 {
+		maxBytesSize = defaultMaxRequestBodySize
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytesSize)
 	connectRequestData, err := io.ReadAll(r.Body)
 	if err != nil {
