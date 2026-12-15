@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -278,6 +280,80 @@ func TestPostgresStreamBroker_UseNotify_WakesLockWorkerWithFanout(t *testing.T) 
 				t.Fatalf("round %d: NOTIFY did not wake the lock worker of shard %d (channel %s) within 5s",
 					round, pgshard.Of(channel, numShards), channel)
 			}
+		}
+	}
+}
+
+// With a streaming replica, a notification arrives when the row commits on
+// the primary, and the replica may not have replayed it yet: the worker must
+// retry its read instead of waiting for the poll interval. Needs a replica of
+// the primary at CENTRIFUGE_POSTGRES_URL, given in CENTRIFUGE_POSTGRES_REPLICA_URL
+// (docker-compose: the postgres-replica service).
+func TestPostgresStreamBroker_UseNotify_ReplicaDelivers(t *testing.T) {
+	replicaURL := os.Getenv("CENTRIFUGE_POSTGRES_REPLICA_URL")
+	if replicaURL == "" {
+		t.Skip("CENTRIFUGE_POSTGRES_REPLICA_URL is not set")
+	}
+	t.Parallel()
+	dsn := getPostgresConnString(t)
+	primary, err := url.Parse(dsn)
+	require.NoError(t, err)
+	replica, err := url.Parse(replicaURL)
+	require.NoError(t, err)
+	q := replica.Query()
+	q.Set("search_path", primary.Query().Get("search_path"))
+	replica.RawQuery = q.Encode()
+
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{
+		DSN:                    dsn,
+		ReplicaDSN:             []string{replica.String()},
+		NumShards:              1,
+		BinaryData:             true,
+		CleanupInterval:        time.Hour,
+		PartitionLookaheadDays: 1,
+		PartitionRetentionDays: 1,
+		UseNotify:              true,
+		Outbox: OutboxConfig{
+			PollInterval: time.Minute,
+			BatchSize:    100,
+		},
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+	require.NoError(t, e.EnsureSchema(ctx))
+	require.Eventually(t, func() bool {
+		_, err := e.readPools[0].Exec(ctx, "SELECT 1 FROM "+e.names.stream+" LIMIT 0")
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond, "the schema did not reach the replica")
+
+	delivered := make(chan struct{}, 1)
+	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{
+		HandlePublicationFunc: func(string, *centrifuge.Publication, centrifuge.StreamPosition, bool, *centrifuge.Publication) error {
+			select {
+			case delivered <- struct{}{}:
+			default:
+			}
+			return nil
+		},
+	}))
+	require.NoError(t, node.Run())
+	t.Cleanup(func() {
+		_ = e.Close(ctx)
+		_ = node.Shutdown(ctx)
+	})
+	require.Eventually(t, e.notifyListenerReady.Load,
+		10*time.Second, 50*time.Millisecond,
+		"notification listener did not bind LISTEN")
+
+	for i := 0; i < 10; i++ {
+		_, err := e.Publish("replica_notify", []byte("x"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
+		require.NoError(t, err)
+		select {
+		case <-delivered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("publication %d was not read from the replica within 5s", i)
 		}
 	}
 }

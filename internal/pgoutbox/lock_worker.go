@@ -74,6 +74,14 @@ type LockWorker struct {
 	// closed, never shared with another worker.
 	NotifyCh <-chan struct{}
 
+	// EmptyReadRetryDelay, when above zero, retries a read which found
+	// nothing after a NotifyCh wakeup: first after this delay, then after
+	// twice the previous one, while the delays add up to no more than
+	// PollInterval. A new wakeup starts over. Set it when reading from a
+	// replica, which may not have replayed the notified rows yet; on the
+	// primary an empty read after a wakeup means there is nothing new.
+	EmptyReadRetryDelay time.Duration
+
 	// RetryInterval is the wait between failed lock acquisition attempts
 	// and between full poll-session retries after a ProcessBatch error.
 	RetryInterval time.Duration
@@ -196,6 +204,7 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 	}
 
 	lastLockPing := time.Now()
+	retry := emptyReadRetry{first: lw.EmptyReadRetryDelay, limit: lw.PollInterval}
 	for {
 		select {
 		case <-closeCh:
@@ -254,6 +263,7 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 		}
 
 		if !idle {
+			retry.found()
 			continue
 		}
 
@@ -264,7 +274,9 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 		case <-ctx.Done():
 			return true
 		case <-lw.NotifyCh:
-		case <-time.After(lw.PollInterval):
+			retry.notified()
+		case <-time.After(retry.idleWait(lw.PollInterval)):
+			retry.waited()
 		}
 	}
 }

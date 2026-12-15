@@ -519,6 +519,8 @@ func (c *PostgresController) runOutboxWorker(shardIdx int, initialCursor int64) 
 		ShardIDs:     []int{shardIdx},
 		PollInterval: c.conf.PollInterval,
 		NotifyCh:     c.notifier.C(shardIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(c.getReadPool(), c.pool),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},

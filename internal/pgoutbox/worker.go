@@ -42,6 +42,14 @@ type Worker struct {
 	// by the sender; see package doc for the invariant.
 	NotifyCh <-chan struct{}
 
+	// EmptyReadRetryDelay, when above zero, retries a read which found
+	// nothing after a NotifyCh wakeup: first after this delay, then after
+	// twice the previous one, while the delays add up to no more than
+	// PollInterval. A new wakeup starts over. Set it when reading from a
+	// replica, which may not have replayed the notified rows yet; on the
+	// primary an empty read after a wakeup means there is nothing new.
+	EmptyReadRetryDelay time.Duration
+
 	// InitCursor is called once at startup (with in-place retry on error)
 	// to bootstrap the cursor value. Typically implemented as
 	// SELECT COALESCE(MAX(id), 0) FROM <stream_table> on the Pool.
@@ -64,6 +72,7 @@ func (w *Worker) Run(ctx context.Context, closeCh <-chan struct{}) {
 	if !ok {
 		return
 	}
+	retry := emptyReadRetry{first: w.EmptyReadRetryDelay, limit: w.PollInterval}
 
 	for {
 		select {
@@ -96,6 +105,7 @@ func (w *Worker) Run(ctx context.Context, closeCh <-chan struct{}) {
 
 		// If we made progress, loop immediately to try for more.
 		if !idle {
+			retry.found()
 			continue
 		}
 
@@ -107,7 +117,9 @@ func (w *Worker) Run(ctx context.Context, closeCh <-chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-w.NotifyCh:
-		case <-time.After(w.PollInterval):
+			retry.notified()
+		case <-time.After(retry.idleWait(w.PollInterval)):
+			retry.waited()
 		}
 	}
 }

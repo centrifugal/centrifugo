@@ -1877,6 +1877,8 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
 		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pool, e.pool),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
@@ -1909,13 +1911,15 @@ func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor
 	}
 
 	lw := &pgoutbox.LockWorker{
-		LockPool:      e.pool,
-		PollPool:      pollPool,
-		ShardIDs:      shards,
-		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
-		PollInterval:  e.conf.Outbox.PollInterval,
-		NotifyCh:      e.notifier.C(workerIdx),
-		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
+		LockPool:     e.pool,
+		PollPool:     pollPool,
+		ShardIDs:     shards,
+		LockID:       e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
+		PollInterval: e.conf.Outbox.PollInterval,
+		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pollPool, e.pool),
+		RetryInterval:       e.conf.Outbox.AdvisoryLockRetryInterval,
 		// InitCursor is called on every lock acquisition (see lock_worker.go)
 		// so we re-query MAX(id) each time. Returning a fixed startup value
 		// is not a correctness bug (subscribers dedup by offset) but would
