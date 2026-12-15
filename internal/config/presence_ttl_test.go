@@ -88,3 +88,45 @@ func TestPresenceTTLWarningOnLoad(t *testing.T) {
 		"engine.redis.presence_ttl (20s) is not greater than client.presence_update_interval (25s): presence entries expire between updates, clients leave and join over and over",
 	}, meta.Warnings)
 }
+
+// Presence with a Nats or Postgres broker and no presence_manager stays in node
+// memory: a warning names the channels with presence.
+func TestNodePresenceWarning(t *testing.T) {
+	cfg := func(brokerType string) Config {
+		c := Config{}
+		c.Engine.Type = "memory"
+		c.Broker.Enabled = true
+		c.Broker.Type = brokerType
+		c.Channel.WithoutNamespace.Presence = true
+		c.Channel.Namespaces = []configtypes.ChannelNamespace{
+			{Name: "chat", ChannelOptions: configtypes.ChannelOptions{Presence: true}},
+			{Name: "news"},
+		}
+		return c
+	}
+	for _, typ := range []string{"nats", "postgres"} {
+		w := nodePresenceWarning(cfg(typ))
+		require.Equal(t, `presence of channel.without_namespace, namespace "chat" is kept in node memory with the `+typ+` broker and no presence_manager: presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence`, w)
+	}
+	require.Empty(t, nodePresenceWarning(cfg("redis")), "the Redis broker's presence manager keeps presence in Redis")
+
+	c := cfg("nats")
+	c.PresenceManager.Enabled = true
+	require.Empty(t, nodePresenceWarning(c), "an explicit presence manager")
+	c = cfg("nats")
+	c.Engine.Type = "redis"
+	require.Empty(t, nodePresenceWarning(c), "the engine's presence manager")
+	c = cfg("nats")
+	c.Channel.WithoutNamespace.Presence = false
+	c.Channel.Namespaces = c.Channel.Namespaces[1:]
+	require.Empty(t, nodePresenceWarning(c), "no channel with presence")
+}
+
+// The warning comes at start.
+func TestNodePresenceWarningOnLoad(t *testing.T) {
+	conf, meta := getConfig(t, writeConfigFile(t, "broker:\n  enabled: true\n  type: nats\nchannel:\n  without_namespace:\n    presence: true\n"))
+	require.NoError(t, conf.Validate())
+	require.Equal(t, []string{
+		"presence of channel.without_namespace is kept in node memory with the nats broker and no presence_manager: presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence",
+	}, meta.Warnings)
+}

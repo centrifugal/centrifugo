@@ -284,6 +284,9 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	if w := presenceTTLWarning(cfg); w != "" {
 		meta.Warnings = append(meta.Warnings, w)
 	}
+	if w := nodePresenceWarning(cfg); w != "" {
+		meta.Warnings = append(meta.Warnings, w)
+	}
 	meta.Warnings = append(meta.Warnings, userLimitedChannelWarnings(cfg)...)
 
 	return cfg, meta, nil
