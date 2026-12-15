@@ -32,10 +32,13 @@ var postgresSchemaTemplate string
 //go:embed internal/sql/migrations/002.sql
 var schemaMigration2 string
 
+//go:embed internal/sql/migrations/003.sql
+var schemaMigration3 string
+
 // schemaVersion is the current schema version. Bump when adding migrations
 // or when the schema.sql template changes in a way that requires re-running
 // the CREATE OR REPLACE on existing installs.
-var schemaVersion = 2
+var schemaVersion = 3
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE. Each
 // template uses the same placeholders as `schema.sql`:
@@ -59,6 +62,7 @@ var schemaVersion = 2
 // end state; CI tests pin this invariant per release.
 var schemaMigrations = map[int]string{
 	2: schemaMigration2,
+	3: schemaMigration3,
 }
 
 func init() {
@@ -217,7 +221,7 @@ type PostgresMapBroker struct {
 	running      atomic.Bool
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{} // nil when UseNotify is false
+	notifier     *pgoutbox.Notifier // nil when UseNotify is false
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
 	wg sync.WaitGroup
 
@@ -500,7 +504,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	e.sampler = newMapMetricsSampler(e)
 
 	if conf.UseNotify {
-		e.notifyCh = make(chan struct{}, 1)
+		e.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
 			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
 			if err != nil {
@@ -1812,7 +1816,7 @@ func (e *PostgresMapBroker) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  e.names.notifyChannel,
-		NotifyCh: e.notifyCh,
+		Notifier: e.notifier,
 		ErrorFn:  e.logErrorMsg,
 		OnReady:  func() { e.notifyListenerReady.Store(true) },
 	}
@@ -1869,7 +1873,7 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 		Pool:         pool,
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
-		NotifyCh:     e.notifyCh,
+		NotifyCh:     e.notifier.C(workerIdx),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},

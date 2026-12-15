@@ -351,8 +351,8 @@ BEGIN
         ON CONFLICT (channel, idempotency_key) DO NOTHING;
     END IF;
 
-    -- Wake up notification listeners.
-    PERFORM pg_notify('__PREFIX__notify', '');
+    -- Wake up the outbox worker of this shard: the payload is the shard id.
+    PERFORM pg_notify('__PREFIX__notify', v_shard_id::text);
 
     RETURN QUERY SELECT v_id, v_offset, v_epoch, FALSE, NULL::TEXT;
 END;
@@ -431,7 +431,7 @@ BEGIN
         p_channel, 0, 1, p_client_id, p_user_id, p_conn_info, p_chan_info, v_shard_id
     ) RETURNING id INTO v_id;
 
-    PERFORM pg_notify('__PREFIX__notify', '');
+    PERFORM pg_notify('__PREFIX__notify', v_shard_id::text);
     RETURN v_id;
 END;
 $$ LANGUAGE plpgsql;
@@ -462,7 +462,7 @@ BEGIN
         p_channel, 0, 2, p_client_id, p_user_id, p_conn_info, p_chan_info, v_shard_id
     ) RETURNING id INTO v_id;
 
-    PERFORM pg_notify('__PREFIX__notify', '');
+    PERFORM pg_notify('__PREFIX__notify', v_shard_id::text);
     RETURN v_id;
 END;
 $$ LANGUAGE plpgsql;

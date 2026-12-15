@@ -72,7 +72,8 @@ BEGIN
     VALUES (v_shard_id, p_node_id, p_data)
     RETURNING id INTO v_id;
 
-    PERFORM pg_notify('__PREFIX__controller_notify', '');
+    -- Wake up the outbox worker of this shard: the payload is the shard id.
+    PERFORM pg_notify('__PREFIX__controller_notify', v_shard_id::text);
     RETURN v_id;
 END;
 $$ LANGUAGE plpgsql;

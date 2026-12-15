@@ -32,6 +32,7 @@ import (
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 	"github.com/centrifugal/centrifugo/v6/internal/pgemptymeta"
+	"github.com/centrifugal/centrifugo/v6/internal/pgoutbox"
 	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgshard"
 
@@ -44,16 +45,21 @@ import (
 //go:embed internal/sql/schema.sql
 var postgresSchemaTemplate string
 
+//go:embed internal/sql/migrations/002.sql
+var schemaMigration2 string
+
 // schemaVersion is the current schema version. Bump when adding migrations.
-var schemaVersion = 1
+var schemaVersion = 2
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE using the
 // same placeholders as `schema.sql` (`__PREFIX__`, `__DATA_TYPE__`,
 // `__STREAM_TABLE__`). EnsureSchema renders the template once per variant
 // (jsonb + binary) and runs both rendered SQLs in a single transaction with
 // atomic schema_version bumps across both prefix tables — see
-// pgmapbroker.schemaMigrations for the full contract. Empty for v1.
-var schemaMigrations = map[int]string{}
+// pgmapbroker.schemaMigrations for the full contract.
+var schemaMigrations = map[int]string{
+	2: schemaMigration2,
+}
 
 func init() {
 	pgschema.ValidateMigrationMap("pgstreambroker", schemaVersion, schemaMigrations)
@@ -352,7 +358,7 @@ type PostgresStreamBroker struct {
 	running      atomic.Bool
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{}
+	notifier     *pgoutbox.Notifier // nil when UseNotify is false
 	sampler      *metricsSampler
 	emptyMeta    *pgemptymeta.Lazy
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
@@ -468,7 +474,7 @@ func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig
 		})
 	})
 	if conf.UseNotify {
-		b.notifyCh = make(chan struct{}, 1)
+		b.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
 			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
 			if err != nil {

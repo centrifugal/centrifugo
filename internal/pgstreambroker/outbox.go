@@ -49,7 +49,7 @@ func (e *PostgresStreamBroker) runOutboxWorker(workerIdx int, initialCursor int6
 		Pool:         pool,
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
-		NotifyCh:     e.notifyCh,
+		NotifyCh:     e.notifier.C(workerIdx),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
@@ -108,7 +108,7 @@ func (e *PostgresStreamBroker) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  e.names.notifyChannel,
-		NotifyCh: e.notifyCh,
+		Notifier: e.notifier,
 		ErrorFn:  e.logErrorMsg,
 		OnReady:  func() { e.notifyListenerReady.Store(true) },
 	}
