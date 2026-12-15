@@ -359,8 +359,8 @@ BEGIN
         ON CONFLICT DO NOTHING;
     END IF;
 
-    -- 10. Notify outbox workers
-    PERFORM pg_notify('__PREFIX__stream_notify', '');
+    -- 10. Wake up the outbox worker of this shard: the payload is the shard id.
+    PERFORM pg_notify('__PREFIX__stream_notify', v_shard_id::text);
 
     RETURN QUERY SELECT v_id, v_offset, v_epoch, FALSE, NULL::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
 END;
@@ -558,8 +558,8 @@ BEGIN
         ON CONFLICT DO NOTHING;
     END IF;
 
-    -- 9. Notify outbox workers
-    PERFORM pg_notify('__PREFIX__stream_notify', '');
+    -- 9. Wake up the outbox worker of this shard: the payload is the shard id.
+    PERFORM pg_notify('__PREFIX__stream_notify', v_shard_id::text);
 
     RETURN QUERY SELECT v_id, v_offset, v_epoch, FALSE, NULL::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
 END;
@@ -650,7 +650,6 @@ DECLARE
     v_epoch TEXT;
     v_shard_id INTEGER;
     v_processed INT := 0;
-    v_notified BOOLEAN := FALSE;
 BEGIN
     -- Auto-derive num_shards from shard_lock table when not provided.
     IF p_num_shards IS NULL THEN
@@ -711,23 +710,21 @@ BEGIN
         SELECT v_channel, v_base_offset + rn, v_epoch, k, TRUE, v_shard_id, tg
         FROM unnest(v_keys, v_tags_arr) WITH ORDINALITY AS t(k, tg, rn);
 
+        -- Wake up the outbox worker of this shard. Notifications are sent at
+        -- commit, and identical ones within a transaction are folded, so a
+        -- call sends at most one per shard it touched.
+        PERFORM pg_notify('__PREFIX__stream_notify', v_shard_id::text);
+
         -- Return results.
         RETURN QUERY
         SELECT v_channel, k, (v_base_offset + rn)::BIGINT, v_epoch
         FROM unnest(v_keys) WITH ORDINALITY AS t(k, rn);
 
-        v_notified := TRUE;
         v_processed := v_processed + v_count;
         IF v_processed >= p_batch_size THEN
-            PERFORM pg_notify('__PREFIX__stream_notify', '');
             RETURN;
         END IF;
     END LOOP;
-
-    -- Notify outbox workers if any entries were expired.
-    IF v_notified THEN
-        PERFORM pg_notify('__PREFIX__stream_notify', '');
-    END IF;
 END;
 $$ LANGUAGE plpgsql;
 

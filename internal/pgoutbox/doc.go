@@ -51,15 +51,20 @@
 // LISTEN/NOTIFY loop. It must be a send-only channel from the poll loop's
 // perspective. The caller owns the channel and its sender side.
 //
+// Each Worker needs its own NotifyCh. A signal on a channel is received by
+// exactly one goroutine, so workers sharing a channel would be woken one at
+// a time, at random, while the worker owning the new rows keeps waiting for
+// PollInterval. Notifier provides one channel per shard and wakes the worker
+// of the shard named in the NOTIFY payload.
+//
 // NotifyCh must NEVER be closed. A closed channel fires immediately in
 // select statements and would cause the worker to spin. A nil channel is
 // fine — a nil case in select is runtime-inert (blocks forever, never
 // fires), so passing nil is equivalent to "no wakeup signal, rely on
 // PollInterval".
 //
-// LockWorker does not take a NotifyCh because the current advisory-lock
-// variant does not use LISTEN/NOTIFY. If this changes, the type should
-// gain an explicit field rather than implicitly sharing Worker's.
+// LockWorker has a NotifyCh of its own with the same invariants. It wakes
+// only the idle wait while the worker holds its lock.
 //
 // # Partitioning
 //

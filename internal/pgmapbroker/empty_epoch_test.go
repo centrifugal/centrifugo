@@ -408,6 +408,6 @@ func TestMapSchemaMigrationToV2(t *testing.T) {
 	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
 		var version int
 		require.NoError(t, e.pool.QueryRow(ctx, fmt.Sprintf("SELECT schema_version FROM %sschema_version WHERE id = 1", prefix)).Scan(&version))
-		require.Equal(t, 2, version)
+		require.Equal(t, schemaVersion, version)
 	}
 }
