@@ -106,7 +106,7 @@ func TestNodePresenceWarning(t *testing.T) {
 	}
 	for _, typ := range []string{"nats", "postgres"} {
 		w := nodePresenceWarning(cfg(typ))
-		require.Equal(t, `presence of channel.without_namespace, namespace "chat" is kept in node memory with the `+typ+` broker and no presence_manager: presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence`, w)
+		require.Equal(t, `presence of channel.without_namespace, namespace "chat" is kept in node memory with the `+typ+` broker and no presence_manager: presence is correct only with a single Centrifugo node, as presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence`, w)
 	}
 	require.Empty(t, nodePresenceWarning(cfg("redis")), "the Redis broker's presence manager keeps presence in Redis")
 
@@ -127,6 +127,6 @@ func TestNodePresenceWarningOnLoad(t *testing.T) {
 	conf, meta := getConfig(t, writeConfigFile(t, "broker:\n  enabled: true\n  type: nats\nchannel:\n  without_namespace:\n    presence: true\n"))
 	require.NoError(t, conf.Validate())
 	require.Equal(t, []string{
-		"presence of channel.without_namespace is kept in node memory with the nats broker and no presence_manager: presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence",
+		"presence of channel.without_namespace is kept in node memory with the nats broker and no presence_manager: presence is correct only with a single Centrifugo node, as presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence",
 	}, meta.Warnings)
 }

@@ -66,5 +66,5 @@ func nodePresenceWarning(c Config) string {
 	if len(paths) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("presence of %s is kept in node memory with the %s broker and no presence_manager: presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence", strings.Join(paths, ", "), c.Broker.Type)
+	return fmt.Sprintf("presence of %s is kept in node memory with the %s broker and no presence_manager: presence is correct only with a single Centrifugo node, as presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence", strings.Join(paths, ", "), c.Broker.Type)
 }
