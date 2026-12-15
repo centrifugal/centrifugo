@@ -631,14 +631,17 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
 		}
 	} else {
-		if e.conf.UseNotify {
-			e.goWorker(e.runNotificationListener)
-		}
 		// Start outbox workers: one per shard. Per-shard serialization (FOR UPDATE
 		// on shard_lock) + one-shard-per-worker eliminates BIGSERIAL gaps.
 		for i := 0; i < e.conf.NumShards; i++ {
 			e.goWorker(func() { e.runOutboxWorker(i, initialCursor) })
 		}
+	}
+
+	// The listener wakes the workers of both kinds: with a fan-out Broker,
+	// the worker of a shard on the node holding the shard's lock.
+	if e.conf.UseNotify {
+		e.goWorker(e.runNotificationListener)
 	}
 
 	e.goWorker(e.runTTLExpirationWorker)
@@ -1911,6 +1914,7 @@ func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor
 		ShardIDs:      shards,
 		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
 		PollInterval:  e.conf.Outbox.PollInterval,
+		NotifyCh:      e.notifier.C(workerIdx),
 		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
 		// InitCursor is called on every lock acquisition (see lock_worker.go)
 		// so we re-query MAX(id) each time. Returning a fixed startup value

@@ -81,6 +81,7 @@ func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int, _ int64) {
 		ShardIDs:      shards,
 		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
 		PollInterval:  e.conf.Outbox.PollInterval,
+		NotifyCh:      e.notifier.C(workerIdx),
 		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			cursor, err := e.initOutboxCursor(ctx, p)

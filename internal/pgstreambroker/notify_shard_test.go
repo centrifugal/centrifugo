@@ -5,6 +5,7 @@ package pgstreambroker
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"testing"
@@ -194,5 +195,89 @@ func TestPostgresStreamBroker_SchemaMigrationToV2_NotifyPayloadIsShard(t *testin
 		var version int
 		require.NoError(t, e.pool.QueryRow(ctx, fmt.Sprintf("SELECT schema_version FROM %sschema_version WHERE id = 1", prefix)).Scan(&version))
 		require.Equal(t, schemaVersion, version)
+	}
+}
+
+// fanoutRecorder is a fan-out broker passing the channels of forwarded
+// publications to a channel.
+type fanoutRecorder struct {
+	centrifuge.Broker
+	published chan string
+}
+
+func (b *fanoutRecorder) RegisterBrokerEventHandler(centrifuge.BrokerEventHandler) error { return nil }
+
+func (b *fanoutRecorder) Publish(ch string, _ []byte, _ centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+	select {
+	case b.published <- ch:
+	default:
+	}
+	return centrifuge.PublishResult{}, nil
+}
+
+// With a fan-out Broker, the outbox workers hold advisory locks. UseNotify
+// must wake them too: PollInterval is far above the time allowed for each
+// forward, so a forward in time was NOTIFY-driven.
+func TestPostgresStreamBroker_UseNotify_WakesLockWorkerWithFanout(t *testing.T) {
+	t.Parallel()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+
+	const numShards = 4
+	inner := &fanoutRecorder{published: make(chan string, 4*numShards)}
+	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{
+		DSN:                    getPostgresConnString(t),
+		NumShards:              numShards,
+		BinaryData:             true,
+		CleanupInterval:        time.Hour,
+		PartitionLookaheadDays: 1,
+		PartitionRetentionDays: 1,
+		UseNotify:              true,
+		Broker:                 inner,
+		Outbox: OutboxConfig{
+			PollInterval:              time.Minute,
+			BatchSize:                 100,
+			AdvisoryLockRetryInterval: 100 * time.Millisecond,
+			// Advisory locks are shared by every schema of the database.
+			AdvisoryLockBaseID: rand.Int64N(1 << 40),
+		},
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+	require.NoError(t, e.EnsureSchema(ctx))
+	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	t.Cleanup(func() {
+		_ = e.Close(ctx)
+		_ = node.Shutdown(ctx)
+	})
+
+	require.Eventually(t, e.notifyListenerReady.Load,
+		10*time.Second, 50*time.Millisecond,
+		"notification listener did not bind LISTEN")
+	require.Eventually(t, func() bool {
+		for i := range e.workersInitialized {
+			if !e.workersInitialized[i].Load() {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 50*time.Millisecond, "lock workers did not acquire their shards")
+
+	channels := channelPerShard("test_notify_fanout", numShards)
+	for round := 1; round <= 2; round++ {
+		for _, channel := range channels {
+			_, err := e.Publish(channel, []byte("ping"), centrifuge.PublishOptions{
+				HistoryTTL:  10 * time.Minute,
+				HistorySize: 10,
+			})
+			require.NoError(t, err)
+			select {
+			case got := <-inner.published:
+				require.Equal(t, channel, got)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("round %d: NOTIFY did not wake the lock worker of shard %d (channel %s) within 5s",
+					round, pgshard.Of(channel, numShards), channel)
+			}
+		}
 	}
 }

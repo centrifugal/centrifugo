@@ -41,8 +41,8 @@ const lockLivenessInterval = 5 * time.Second
 //     connection is broken.)
 //  6. On ctx cancel or closeCh close: release lock and return.
 //
-// LockWorker does NOT take a NotifyCh — the advisory-lock variant does
-// not use LISTEN/NOTIFY today.
+// While the lock is held, NotifyCh (optional) wakes the idle wait between
+// drain passes, like Worker.NotifyCh does.
 type LockWorker struct {
 	// LockPool is the pool used to acquire the advisory lock. The lock is
 	// session-scoped, so the connection is pinned for the lock's lifetime.
@@ -64,6 +64,15 @@ type LockWorker struct {
 
 	// PollInterval is the idle wait between drain passes.
 	PollInterval time.Duration
+
+	// NotifyCh is an optional wakeup channel driven by a LISTEN/NOTIFY
+	// loop: Notifier.C of the shard this worker owns. It wakes the idle wait
+	// while the lock is held; the waits for the lock itself don't watch it,
+	// so a signal arriving while the lock is elsewhere stays in the channel
+	// and costs at most one extra drain pass once the lock is acquired.
+	// nil means polling only. Same invariants as Worker.NotifyCh: never
+	// closed, never shared with another worker.
+	NotifyCh <-chan struct{}
 
 	// RetryInterval is the wait between failed lock acquisition attempts
 	// and between full poll-session retries after a ProcessBatch error.
@@ -254,6 +263,7 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 			return true
 		case <-ctx.Done():
 			return true
+		case <-lw.NotifyCh:
 		case <-time.After(lw.PollInterval):
 		}
 	}

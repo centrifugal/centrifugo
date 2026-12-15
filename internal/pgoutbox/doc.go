@@ -63,9 +63,8 @@
 // fires), so passing nil is equivalent to "no wakeup signal, rely on
 // PollInterval".
 //
-// LockWorker does not take a NotifyCh because the current advisory-lock
-// variant does not use LISTEN/NOTIFY. If this changes, the type should
-// gain an explicit field rather than implicitly sharing Worker's.
+// LockWorker has a NotifyCh of its own with the same invariants. It wakes
+// only the idle wait while the worker holds its lock.
 //
 // # Partitioning
 //

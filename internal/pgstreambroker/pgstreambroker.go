@@ -597,12 +597,15 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
 		}
 	} else {
-		if e.conf.UseNotify {
-			e.goWorker(e.runNotificationListener)
-		}
 		for i := 0; i < e.conf.NumShards; i++ {
 			e.goWorker(func() { e.runOutboxWorker(i, initialCursor) })
 		}
+	}
+
+	// The listener wakes the workers of both kinds: with a fan-out Broker,
+	// the worker of a shard on the node holding the shard's lock.
+	if e.conf.UseNotify {
+		e.goWorker(e.runNotificationListener)
 	}
 
 	e.goWorker(e.runCleanupWorker)
