@@ -49,7 +49,9 @@ func (e *PostgresStreamBroker) runOutboxWorker(workerIdx int, initialCursor int6
 		Pool:         pool,
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
-		NotifyCh:     e.notifyCh,
+		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pool, e.pool),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
@@ -76,12 +78,15 @@ func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int, _ int64) {
 	pollPool, shards := e.outboxWorkerConfig(workerIdx)
 
 	lw := &pgoutbox.LockWorker{
-		LockPool:      e.pool,
-		PollPool:      pollPool,
-		ShardIDs:      shards,
-		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
-		PollInterval:  e.conf.Outbox.PollInterval,
-		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
+		LockPool:     e.pool,
+		PollPool:     pollPool,
+		ShardIDs:     shards,
+		LockID:       e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
+		PollInterval: e.conf.Outbox.PollInterval,
+		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pollPool, e.pool),
+		RetryInterval:       e.conf.Outbox.AdvisoryLockRetryInterval,
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			cursor, err := e.initOutboxCursor(ctx, p)
 			if err == nil {
@@ -108,7 +113,7 @@ func (e *PostgresStreamBroker) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  e.names.notifyChannel,
-		NotifyCh: e.notifyCh,
+		Notifier: e.notifier,
 		ErrorFn:  e.logErrorMsg,
 		OnReady:  func() { e.notifyListenerReady.Store(true) },
 	}

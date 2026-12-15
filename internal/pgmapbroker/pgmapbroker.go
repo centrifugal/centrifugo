@@ -32,10 +32,13 @@ var postgresSchemaTemplate string
 //go:embed internal/sql/migrations/002.sql
 var schemaMigration2 string
 
+//go:embed internal/sql/migrations/003.sql
+var schemaMigration3 string
+
 // schemaVersion is the current schema version. Bump when adding migrations
 // or when the schema.sql template changes in a way that requires re-running
 // the CREATE OR REPLACE on existing installs.
-var schemaVersion = 2
+var schemaVersion = 3
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE. Each
 // template uses the same placeholders as `schema.sql`:
@@ -59,6 +62,7 @@ var schemaVersion = 2
 // end state; CI tests pin this invariant per release.
 var schemaMigrations = map[int]string{
 	2: schemaMigration2,
+	3: schemaMigration3,
 }
 
 func init() {
@@ -217,7 +221,7 @@ type PostgresMapBroker struct {
 	running      atomic.Bool
 	cancelCtx    context.Context
 	cancelFunc   context.CancelFunc
-	notifyCh     chan struct{} // nil when UseNotify is false
+	notifier     *pgoutbox.Notifier // nil when UseNotify is false
 	// wg tracks the goroutines started by RegisterBrokerEventHandler.
 	wg sync.WaitGroup
 
@@ -500,7 +504,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	e.sampler = newMapMetricsSampler(e)
 
 	if conf.UseNotify {
-		e.notifyCh = make(chan struct{}, 1)
+		e.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
 			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
 			if err != nil {
@@ -627,14 +631,17 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
 		}
 	} else {
-		if e.conf.UseNotify {
-			e.goWorker(e.runNotificationListener)
-		}
 		// Start outbox workers: one per shard. Per-shard serialization (FOR UPDATE
 		// on shard_lock) + one-shard-per-worker eliminates BIGSERIAL gaps.
 		for i := 0; i < e.conf.NumShards; i++ {
 			e.goWorker(func() { e.runOutboxWorker(i, initialCursor) })
 		}
+	}
+
+	// The listener wakes the workers of both kinds: with a fan-out Broker,
+	// the worker of a shard on the node holding the shard's lock.
+	if e.conf.UseNotify {
+		e.goWorker(e.runNotificationListener)
 	}
 
 	e.goWorker(e.runTTLExpirationWorker)
@@ -1812,7 +1819,7 @@ func (e *PostgresMapBroker) runNotificationListener() {
 	l := &pgoutbox.NotificationListener{
 		Pool:     pool,
 		Channel:  e.names.notifyChannel,
-		NotifyCh: e.notifyCh,
+		Notifier: e.notifier,
 		ErrorFn:  e.logErrorMsg,
 		OnReady:  func() { e.notifyListenerReady.Store(true) },
 	}
@@ -1869,7 +1876,9 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 		Pool:         pool,
 		ShardIDs:     shards,
 		PollInterval: e.conf.Outbox.PollInterval,
-		NotifyCh:     e.notifyCh,
+		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pool, e.pool),
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 			return initialCursor, nil
 		},
@@ -1902,12 +1911,15 @@ func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor
 	}
 
 	lw := &pgoutbox.LockWorker{
-		LockPool:      e.pool,
-		PollPool:      pollPool,
-		ShardIDs:      shards,
-		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
-		PollInterval:  e.conf.Outbox.PollInterval,
-		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
+		LockPool:     e.pool,
+		PollPool:     pollPool,
+		ShardIDs:     shards,
+		LockID:       e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
+		PollInterval: e.conf.Outbox.PollInterval,
+		NotifyCh:     e.notifier.C(workerIdx),
+		// A replica may not have replayed the notified rows yet.
+		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pollPool, e.pool),
+		RetryInterval:       e.conf.Outbox.AdvisoryLockRetryInterval,
 		// InitCursor is called on every lock acquisition (see lock_worker.go)
 		// so we re-query MAX(id) each time. Returning a fixed startup value
 		// is not a correctness bug (subscribers dedup by offset) but would

@@ -178,3 +178,49 @@ func indexOfStr(s, substr string) int {
 	}
 	return -1
 }
+
+// While the worker holds its lock and waits idle, a signal on NotifyCh must
+// start a drain pass without waiting for PollInterval.
+func TestLockWorker_NotifyChWakesIdleWait(t *testing.T) {
+	pool := newLockTestPool(t)
+	var processCalls atomic.Int32
+	notifyCh := make(chan struct{}, 1)
+	lw := &LockWorker{
+		PollPool:      pool,
+		LockPool:      pool,
+		ShardIDs:      []int{0},
+		LockID:        rand.Int64(),
+		PollInterval:  time.Minute, // only NotifyCh can wake it within the test
+		RetryInterval: 100 * time.Millisecond,
+		NotifyCh:      notifyCh,
+		InitCursor: func(ctx context.Context, _ *pgxpool.Pool) (int64, error) {
+			return 0, nil
+		},
+		ProcessBatch: func(ctx context.Context, _ *pgxpool.Pool, _ int64, _ []int) (int, int64, error) {
+			processCalls.Add(1)
+			return 0, 0, nil
+		},
+		ErrorFn: func(msg string, err error) { t.Errorf("%s: %v", msg, err) },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	closeCh := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lw.Run(ctx, closeCh)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		close(closeCh)
+		<-done
+	})
+
+	require.Eventually(t, func() bool { return processCalls.Load() >= 1 },
+		5*time.Second, 10*time.Millisecond, "no drain pass after acquiring the lock")
+	for want := int32(2); want <= 3; want++ {
+		notifyCh <- struct{}{}
+		require.Eventually(t, func() bool { return processCalls.Load() >= want },
+			5*time.Second, 10*time.Millisecond, "NotifyCh did not wake the idle wait")
+	}
+}
