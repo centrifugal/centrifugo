@@ -89,8 +89,9 @@ type Registry struct {
 	rpcDurationHistogram *prometheus.HistogramVec
 
 	// Consumer metrics
-	consumerProcessedTotal *prometheus.CounterVec
-	consumerErrorsTotal    *prometheus.CounterVec
+	consumerProcessedTotal    *prometheus.CounterVec
+	consumerErrorsTotal       *prometheus.CounterVec
+	consumerKafkaPartitionLag *prometheus.GaugeVec
 
 	// Shared poll proxy metrics
 	sharedPollProxyRequestItems  *prometheus.HistogramVec
@@ -140,6 +141,7 @@ func Init(cfg Config) error {
 
 	ConsumerProcessedTotal = reg.consumerProcessedTotal
 	ConsumerErrorsTotal = reg.consumerErrorsTotal
+	ConsumerKafkaPartitionLag = reg.consumerKafkaPartitionLag
 
 	SharedPollProxyRequestItems = reg.sharedPollProxyRequestItems
 	SharedPollProxyResponseItems = reg.sharedPollProxyResponseItems
@@ -282,6 +284,17 @@ func newRegistry(cfg Config) (*Registry, error) {
 		ConstLabels: constLabels,
 	}, []string{"consumer_name"})
 
+	// Kafka lag is per assigned partition: the high watermark of the latest
+	// fetch minus the next offset to process. Series are created by the first
+	// fetch of a partition and removed when the partition is revoked.
+	m.consumerKafkaPartitionLag = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace:   metricsNamespace,
+		Subsystem:   "consumers",
+		Name:        "kafka_partition_lag",
+		Help:        "Number of records in a Kafka consumer partition not processed yet, per topic partition.",
+		ConstLabels: constLabels,
+	}, []string{"consumer_name", "topic", "partition"})
+
 	// Shared poll proxy metrics
 	m.sharedPollProxyRequestItems = prometheus.NewHistogramVec(nativeHistogramOpts(prometheus.HistogramOpts{
 		Namespace:   metricsNamespace,
@@ -380,6 +393,7 @@ func newRegistry(cfg Config) (*Registry, error) {
 		m.rpcDurationHistogram,
 		m.consumerProcessedTotal,
 		m.consumerErrorsTotal,
+		m.consumerKafkaPartitionLag,
 		m.sharedPollProxyRequestItems,
 		m.sharedPollProxyResponseItems,
 		m.connLimitReached,
