@@ -3,7 +3,11 @@
 // centrifuge.
 package pgforward
 
-import "github.com/centrifugal/centrifuge"
+import (
+	"context"
+
+	"github.com/centrifugal/centrifuge"
+)
 
 // Publication is an outbox row to forward.
 type Publication struct {
@@ -21,7 +25,7 @@ var Forward = forwardEach
 
 func forwardEach(broker centrifuge.Broker, pubs []Publication, onError func(error)) {
 	for i := range pubs {
-		if _, err := broker.Publish(pubs[i].Channel, pubs[i].Data, pubs[i].Options); err != nil {
+		if _, err := broker.Publish(context.Background(), pubs[i].Channel, pubs[i].Data, pubs[i].Options); err != nil {
 			onError(err)
 		}
 	}

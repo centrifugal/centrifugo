@@ -227,6 +227,10 @@ type ChannelOptions struct {
 	// SharedPoll contains configuration for shared poll subscription type.
 	SharedPoll SharedPollConfig `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" yaml:"shared_poll" toml:"shared_poll" doc:"Configuration for the <<shared_poll>> subscription type."`
 
+	// PresenceOrdered keeps the join time of presence entries, so the server
+	// API can read presence ordered by it. Requires presence.
+	PresenceOrdered bool `mapstructure:"presence_ordered" json:"presence_ordered" envconfig:"presence_ordered" yaml:"presence_ordered" toml:"presence_ordered" doc:"Keeps the join time of presence entries, so the server API presence call can return them ordered by join time (<<ordered>>). Requires <<presence>>. Not available with Redis <<presence_hash_field_ttl>>, or in Redis Cluster without sharded PUB/SUB partitions."`
+
 	Compiled `json:"-" yaml:"-" toml:"-"`
 }
 

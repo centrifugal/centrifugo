@@ -205,9 +205,9 @@ type fanoutRecorder struct {
 	published chan string
 }
 
-func (b *fanoutRecorder) RegisterBrokerEventHandler(centrifuge.BrokerEventHandler) error { return nil }
+func (b *fanoutRecorder) RegisterEventHandler(centrifuge.BrokerEventHandler) error { return nil }
 
-func (b *fanoutRecorder) Publish(ch string, _ []byte, _ centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *fanoutRecorder) Publish(_ context.Context, ch string, _ []byte, _ centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	select {
 	case b.published <- ch:
 	default:

@@ -36,7 +36,7 @@ func BenchmarkNatsEnginePublish(b *testing.B) {
 	rawData := []byte(`{"bench": true}`)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := broker.Publish("channel", rawData, centrifuge.PublishOptions{})
+		_, err := broker.Publish(context.Background(), "channel", rawData, centrifuge.PublishOptions{})
 		if err != nil {
 			panic(err)
 		}
@@ -50,7 +50,7 @@ func BenchmarkNatsEnginePublishParallel(b *testing.B) {
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			_, err := broker.Publish("channel", rawData, centrifuge.PublishOptions{})
+			_, err := broker.Publish(context.Background(), "channel", rawData, centrifuge.PublishOptions{})
 			if err != nil {
 				panic(err)
 			}
@@ -169,13 +169,18 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 				},
 			}
 			_ = b1.RegisterControlEventHandler(brokerEventHandler)
-			_ = b1.RegisterBrokerEventHandler(brokerEventHandler)
+			_ = b1.RegisterEventHandler(brokerEventHandler)
+			// Join/leave come through the presence manager.
+			pm1, err := NewPresenceManager(node1, b1, nil)
+			require.NoError(t, err)
+			require.NoError(t, pm1.RegisterEventHandler(brokerEventHandler))
 
 			if tt.WildcardChannel {
 				require.NoError(t, b1.Subscribe("test.*"))
 			} else {
 				for i := 0; i < msgNum; i++ {
 					require.NoError(t, b1.Subscribe("test."+strconv.Itoa(i)))
+					require.NoError(t, pm1.Subscribe("test."+strconv.Itoa(i)))
 				}
 			}
 
@@ -183,6 +188,9 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 
 			b2, _ := New(node2, tt.BrokerConfig)
 			node2.SetBroker(b2)
+			pm2, err := NewPresenceManager(node2, b2, nil)
+			require.NoError(t, err)
+			node2.SetPresenceManager(pm2)
 			_ = node2.Run()
 			defer func() { _ = node2.Shutdown(context.Background()) }()
 			defer stopNatsBroker(b2)
@@ -191,10 +199,17 @@ func TestNatsPubSubTwoNodes(t *testing.T) {
 				_, err := node2.Publish("test."+strconv.Itoa(i), []byte("123"))
 				require.NoError(t, err)
 				if tt.TestJoinLeave {
-					err = b2.PublishJoin("test."+strconv.Itoa(i), &centrifuge.ClientInfo{})
+					info := &centrifuge.ClientInfo{ClientID: "c" + strconv.Itoa(i)}
+					res, err := pm2.AddPresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
-					err = b2.PublishLeave("test."+strconv.Itoa(i), &centrifuge.ClientInfo{})
+					require.True(t, res.Joined)
+					// A presence update of a present client publishes nothing.
+					res, err = pm2.AddPresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.AddPresenceOptions{EmitJoin: true})
 					require.NoError(t, err)
+					require.False(t, res.Joined)
+					rres, err := pm2.RemovePresence(context.Background(), "test."+strconv.Itoa(i), info, centrifuge.RemovePresenceOptions{EmitLeave: true})
+					require.NoError(t, err)
+					require.True(t, rres.Left)
 				}
 			}
 
@@ -258,7 +273,7 @@ func TestNatsPubSubTwoNodes_ChannelReplacement(t *testing.T) {
 		},
 	}
 	_ = b1.RegisterControlEventHandler(brokerEventHandler)
-	_ = b1.RegisterBrokerEventHandler(brokerEventHandler)
+	_ = b1.RegisterEventHandler(brokerEventHandler)
 
 	for i := 0; i < msgNum; i++ {
 		require.NoError(t, b1.Subscribe("test:"+strconv.Itoa(i)))
@@ -317,7 +332,7 @@ func TestNatsPublishWithStreamPosition(t *testing.T) {
 				},
 			}
 			_ = b.RegisterControlEventHandler(handler)
-			_ = b.RegisterBrokerEventHandler(handler)
+			_ = b.RegisterEventHandler(handler)
 			require.NoError(t, b.Subscribe("test"))
 
 			sp := centrifuge.StreamPosition{Offset: 5, Epoch: "epoch"}

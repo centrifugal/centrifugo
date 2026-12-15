@@ -1080,7 +1080,7 @@
         "parameters": [
           {
             "name": "body",
-            "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.",
+            "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.\n\nWith limit set, presence is returned in pages. Paging gives the guarantees\nof Redis SCAN: a client subscribed during the whole paging is returned at\nleast once; a client may be returned on more than one page (deduplicate by\nclient ID); clients subscribing or unsubscribing meanwhile may or may not be\nreturned.",
             "in": "body",
             "required": true,
             "schema": {
@@ -3615,15 +3615,46 @@
       },
       "description": "NodeResult is information about a Centrifugo node."
     },
+    "PresenceItem": {
+      "type": "object",
+      "properties": {
+        "info": {
+          "$ref": "#/definitions/ClientInfo",
+          "description": "info is information about the client."
+        },
+        "joined_at": {
+          "type": "integer",
+          "description": "joined_at is the join time, Unix milliseconds, set with ordered (0\notherwise). Clients which joined in the same millisecond are ordered\nby client ID."
+        }
+      },
+      "description": "PresenceItem is a client returned by a presence request with limit or\nordered."
+    },
     "PresenceRequest": {
       "type": "object",
       "properties": {
         "channel": {
           "type": "string",
           "description": "channel is the name of the channel. Required."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "cursor is the pagination cursor: next_cursor of the previous page,\nempty for the first page. Ignored without limit. Opaque: pass it as\nreceived, never build or change it; its format may change."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "description": "limit is the approximate number of clients per page, returned in\nitems (presence stays empty). 0 (default) returns all clients at once\nin presence, without paging. Pages may have more or\nfewer clients; an empty next_cursor ends the paging. With ordered,\npages have exactly limit clients, except the last one (or a page which\nskipped many expired entries)."
+        },
+        "ordered": {
+          "type": "boolean",
+          "description": "ordered returns clients ordered by join time, oldest first, in\nitems (presence stays empty). Only for channels with\npresence_ordered, a bad request otherwise. Pages are exact, without\nduplicates, and stable while clients join and leave: a client present\nduring the whole paging is returned exactly once."
+        },
+        "reverse": {
+          "type": "boolean",
+          "description": "reverse with ordered returns the newest clients first."
         }
       },
-      "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel."
+      "description": "PresenceRequest returns the online presence of a channel: all clients\ncurrently subscribed to it. Presence must be enabled for the channel.\n\nWith limit set, presence is returned in pages. Paging gives the guarantees\nof Redis SCAN: a client subscribed during the whole paging is returned at\nleast once; a client may be returned on more than one page (deduplicate by\nclient ID); clients subscribing or unsubscribing meanwhile may or may not be\nreturned."
     },
     "PresenceResponse": {
       "type": "object",
@@ -3647,7 +3678,19 @@
           "additionalProperties": {
             "$ref": "#/definitions/ClientInfo"
           },
-          "description": "presence maps client ID to information about the client."
+          "description": "presence maps client ID to information about the client: the result\nof a request without limit and without ordered."
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "next_cursor is the cursor of the next page. Empty if there is no next\npage, and without limit in the request. Opaque: pass it as is."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/PresenceItem"
+          },
+          "description": "items are the clients of a request with limit or ordered (presence\nstays empty then): a page with limit, in join time order with ordered."
         }
       },
       "description": "PresenceResult is the result of a presence call."
