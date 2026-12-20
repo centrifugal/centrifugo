@@ -15,7 +15,7 @@ import (
 	"github.com/centrifugal/centrifuge"
 )
 
-var knownBrokers = []string{"memory", "nats", "redis", "redisnats", "postgres"}
+var knownBrokers = []string{"memory", "nats", "redis", "postgres"}
 
 // Validate validates config and returns error if problems found.
 func (c Config) Validate() error {
@@ -309,6 +309,9 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	}
 	if c.AutoCacheRecover && (!c.ForceRecovery || c.ForceRecoveryMode != "cache") {
 		return errors.New("auto_cache_recover requires force_recovery and force_recovery_mode set to cache")
+	}
+	if c.PresenceOrdered && !c.Presence {
+		return errors.New("presence_ordered requires presence")
 	}
 	if c.ChannelRegex != "" {
 		if _, err := regexp.Compile(c.ChannelRegex); err != nil {

@@ -49,12 +49,6 @@ type RedisPresenceManager struct {
 	RedisPresenceManagerCommon `mapstructure:",squash" yaml:",inline"`
 }
 
-// RedisNatsBroker configuration.
-type RedisNatsBroker struct {
-	Redis RedisBroker `mapstructure:"redis" json:"redis" envconfig:"redis" toml:"redis" yaml:"redis" doc:"Redis part of the Redis + NATS broker configuration."`
-	Nats  NatsBroker  `mapstructure:"nats" json:"nats" envconfig:"nats" toml:"nats" yaml:"nats" doc:"NATS part of the Redis + NATS broker configuration."`
-}
-
 // RedisEngine configuration.
 type RedisEngine struct {
 	RedisPrefixed              `mapstructure:",squash" yaml:",inline"`
@@ -73,9 +67,6 @@ type Broker struct {
 	// Postgres is a configuration for "postgres" stream broker (PG-backed
 	// implementation of centrifuge.Broker for stream subscriptions).
 	Postgres PostgresStreamBroker `mapstructure:"postgres" json:"postgres" envconfig:"postgres" toml:"postgres" yaml:"postgres" doc:"PostgreSQL stream broker configuration, used when type is <<postgres>>."`
-	// RedisNats is a configuration for Redis + NATS broker. It's highly experimental, undocumented and
-	// can only be used when enable_unreleased_features option is set to true.
-	RedisNats *RedisNatsBroker `mapstructure:"redisnats" json:"redisnats,omitempty" envconfig:"redisnats" toml:"redisnats,omitempty" yaml:"redisnats,omitempty" expose:"-" doc:"Highly experimental Redis + NATS broker configuration. Only usable when enable_unreleased_features is true; do not use in production."`
 }
 
 type PresenceManager struct {

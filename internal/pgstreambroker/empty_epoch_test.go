@@ -362,7 +362,7 @@ func TestEmptyMetaKeeper(t *testing.T) {
 		require.False(t, e.emptyMeta.Get().IsDue("batch:1", now))
 		require.False(t, e.emptyMeta.Get().IsDue("forever", now))
 
-		_, sp, err := e.History("forever", centrifuge.HistoryOptions{})
+		_, sp, err := e.History(context.Background(), "forever", centrifuge.HistoryOptions{})
 		require.NoError(t, err)
 		require.Equal(t, uint64(1), sp.Offset)
 	})
@@ -408,7 +408,7 @@ func TestEmptyChannelEpochKeepsSynchronousCommit(t *testing.T) {
 
 	var before, after string
 	require.NoError(t, e.pool.QueryRow(ctx, "SHOW synchronous_commit").Scan(&before))
-	_, sp, err := e.History("commit", centrifuge.HistoryOptions{})
+	_, sp, err := e.History(context.Background(), "commit", centrifuge.HistoryOptions{})
 	require.NoError(t, err)
 	require.NotEmpty(t, sp.Epoch)
 	require.NoError(t, e.pool.QueryRow(ctx, "SHOW synchronous_commit").Scan(&after))

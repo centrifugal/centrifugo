@@ -580,9 +580,34 @@ message DisconnectResult {}
 
 // PresenceRequest returns the online presence of a channel: all clients
 // currently subscribed to it. Presence must be enabled for the channel.
+//
+// With limit set, presence is returned in pages. Paging gives the guarantees
+// of Redis SCAN: a client subscribed during the whole paging is returned at
+// least once; a client may be returned on more than one page (deduplicate by
+// client ID); clients subscribing or unsubscribing meanwhile may or may not be
+// returned.
 message PresenceRequest {
     // channel is the name of the channel. Required.
     string channel = 1;
+    // cursor is the pagination cursor: next_cursor of the previous page,
+    // empty for the first page. Ignored without limit. Opaque: pass it as
+    // received, never build or change it; its format may change.
+    string cursor = 2;
+    // limit is the approximate number of clients per page, returned in
+    // items (presence stays empty). 0 (default) returns all clients at once
+    // in presence, without paging. Pages may have more or
+    // fewer clients; an empty next_cursor ends the paging. With ordered,
+    // pages have exactly limit clients, except the last one (or a page which
+    // skipped many expired entries).
+    int32 limit = 3;
+    // ordered returns clients ordered by join time, oldest first, in
+    // items (presence stays empty). Only for channels with
+    // presence_ordered, a bad request otherwise. Pages are exact, without
+    // duplicates, and stable while clients join and leave: a client present
+    // during the whole paging is returned exactly once.
+    bool ordered = 4;
+    // reverse with ordered returns the newest clients first.
+    bool reverse = 5;
 }
 
 // PresenceResponse is the response to a PresenceRequest.
@@ -607,8 +632,26 @@ message ClientInfo {
 
 // PresenceResult is the result of a presence call.
 message PresenceResult {
-    // presence maps client ID to information about the client.
+    // presence maps client ID to information about the client: the result
+    // of a request without limit and without ordered.
     map<string, ClientInfo> presence = 1;
+    // next_cursor is the cursor of the next page. Empty if there is no next
+    // page, and without limit in the request. Opaque: pass it as is.
+    string next_cursor = 2;
+    // items are the clients of a request with limit or ordered (presence
+    // stays empty then): a page with limit, in join time order with ordered.
+    repeated PresenceItem items = 3;
+}
+
+// PresenceItem is a client returned by a presence request with limit or
+// ordered.
+message PresenceItem {
+    // info is information about the client.
+    ClientInfo info = 1;
+    // joined_at is the join time, Unix milliseconds, set with ordered (0
+    // otherwise). Clients which joined in the same millisecond are ordered
+    // by client ID.
+    int64 joined_at = 2;
 }
 
 // PresenceStatsRequest returns short presence information of a channel: the

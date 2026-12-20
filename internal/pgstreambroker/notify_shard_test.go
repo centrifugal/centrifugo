@@ -72,7 +72,7 @@ func TestPostgresStreamBroker_UseNotify_WakesWorkerOfAnyShard(t *testing.T) {
 			return nil
 		},
 	}
-	require.NoError(t, e.RegisterBrokerEventHandler(handler))
+	require.NoError(t, e.RegisterEventHandler(handler))
 	require.NoError(t, node.Run())
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
@@ -87,7 +87,7 @@ func TestPostgresStreamBroker_UseNotify_WakesWorkerOfAnyShard(t *testing.T) {
 	// initial drain, the second finds every worker idle.
 	for round := 1; round <= 2; round++ {
 		for _, channel := range channels {
-			_, err := e.Publish(channel, []byte("ping"), centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), channel, []byte("ping"), centrifuge.PublishOptions{
 				HistoryTTL:  10 * time.Minute,
 				HistorySize: 10,
 			})
@@ -175,7 +175,7 @@ func TestPostgresStreamBroker_SchemaMigrationToV2_NotifyPayloadIsShard(t *testin
 	const channel = "notify_payload"
 	shard := strconv.Itoa(pgshard.Of(channel, numShards))
 	publish := func() string {
-		_, err := e.Publish(channel, []byte("x"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
+		_, err := e.Publish(context.Background(), channel, []byte("x"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
 		require.NoError(t, err)
 		return nextNotifyPayload(t, conn)
 	}
@@ -207,9 +207,9 @@ type fanoutRecorder struct {
 	published chan string
 }
 
-func (b *fanoutRecorder) RegisterBrokerEventHandler(centrifuge.BrokerEventHandler) error { return nil }
+func (b *fanoutRecorder) RegisterEventHandler(centrifuge.BrokerEventHandler) error { return nil }
 
-func (b *fanoutRecorder) Publish(ch string, _ []byte, _ centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+func (b *fanoutRecorder) Publish(_ context.Context, ch string, _ []byte, _ centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	select {
 	case b.published <- ch:
 	default:
@@ -247,7 +247,7 @@ func TestPostgresStreamBroker_UseNotify_WakesLockWorkerWithFanout(t *testing.T) 
 	require.NoError(t, err)
 	ctx := context.Background()
 	require.NoError(t, e.EnsureSchema(ctx))
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{}))
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{}))
 	t.Cleanup(func() {
 		_ = e.Close(ctx)
 		_ = node.Shutdown(ctx)
@@ -268,7 +268,7 @@ func TestPostgresStreamBroker_UseNotify_WakesLockWorkerWithFanout(t *testing.T) 
 	channels := channelPerShard("test_notify_fanout", numShards)
 	for round := 1; round <= 2; round++ {
 		for _, channel := range channels {
-			_, err := e.Publish(channel, []byte("ping"), centrifuge.PublishOptions{
+			_, err := e.Publish(context.Background(), channel, []byte("ping"), centrifuge.PublishOptions{
 				HistoryTTL:  10 * time.Minute,
 				HistorySize: 10,
 			})
@@ -329,7 +329,7 @@ func TestPostgresStreamBroker_UseNotify_ReplicaDelivers(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond, "the schema did not reach the replica")
 
 	delivered := make(chan struct{}, 1)
-	require.NoError(t, e.RegisterBrokerEventHandler(&testBrokerEventHandler{
+	require.NoError(t, e.RegisterEventHandler(&testBrokerEventHandler{
 		HandlePublicationFunc: func(string, *centrifuge.Publication, centrifuge.StreamPosition, bool, *centrifuge.Publication) error {
 			select {
 			case delivered <- struct{}{}:
@@ -348,7 +348,7 @@ func TestPostgresStreamBroker_UseNotify_ReplicaDelivers(t *testing.T) {
 		"notification listener did not bind LISTEN")
 
 	for i := 0; i < 10; i++ {
-		_, err := e.Publish("replica_notify", []byte("x"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
+		_, err := e.Publish(context.Background(), "replica_notify", []byte("x"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
 		require.NoError(t, err)
 		select {
 		case <-delivered:

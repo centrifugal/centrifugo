@@ -24,8 +24,7 @@ import (
 // brokers, see writeEmptyMeta: one write on the primary, repeated when less
 // than half of its TTL (see emptyMetaTTL) is left. A replica without the meta
 // row sends the read to the primary.
-func (e *PostgresStreamBroker) History(ch string, opts centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
-	ctx := context.Background()
+func (e *PostgresStreamBroker) History(ctx context.Context, ch string, opts centrifuge.HistoryOptions) ([]*centrifuge.Publication, centrifuge.StreamPosition, error) {
 	initial := e.initialMetaTTL(opts.MetaTTLInitial)
 	metaTTL := e.emptyMetaTTL(opts.MetaTTL, initial)
 
@@ -185,8 +184,7 @@ func (e *PostgresStreamBroker) History(ch string, opts centrifuge.HistoryOptions
 
 // RemoveHistory wipes publications (kind=0) for a channel via the
 // __PREFIX__remove_history SQL function.
-func (e *PostgresStreamBroker) RemoveHistory(ch string) error {
-	ctx := context.Background()
+func (e *PostgresStreamBroker) RemoveHistory(ctx context.Context, ch string) error {
 	query := fmt.Sprintf(`SELECT %s($1, $2)`, e.names.removeHistory)
 	if _, err := e.pool.Exec(ctx, query, ch, e.conf.NumShards); err != nil {
 		return fmt.Errorf("postgres stream broker: remove_history: %w", err)
