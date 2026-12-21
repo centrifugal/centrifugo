@@ -34,6 +34,8 @@ func leakOptions() []goleak.Option {
 		// broker after a delay: node.Shutdown doesn't wait for it, it returns
 		// after the delay.
 		goleak.IgnoreAnyFunction("github.com/centrifugal/centrifuge.(*Node).unsubscribeFromBrokerWhenEmpty.func1"),
+		// The same for a channel's join/leave in the presence manager.
+		goleak.IgnoreAnyFunction("github.com/centrifugal/centrifuge.(*Node).unsubscribeFromPresenceWhenNoReceivers.func1"),
 	}
 }
 
