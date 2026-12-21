@@ -746,6 +746,7 @@ const (
 	ConsumerTypeAwsSqs          = "aws_sqs"
 	ConsumerTypeAzureServiceBus = "azure_service_bus"
 	ConsumerTypeRedisStream     = "redis_stream"
+	ConsumerTypeIggy            = "iggy"
 	//ConsumerTypeRabbitMQ        = "rabbitmq"
 )
 
@@ -757,6 +758,7 @@ var KnownConsumerTypes = []string{
 	ConsumerTypeAwsSqs,
 	ConsumerTypeAzureServiceBus,
 	ConsumerTypeRedisStream,
+	ConsumerTypeIggy,
 	//ConsumerTypeRabbitMQ,
 }
 
@@ -768,8 +770,8 @@ type Consumer struct {
 	Enabled bool `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables this consumer. Set to <<true>> to start processing messages."`
 
 	// Type describes the type of consumer. Supported types are: `postgresql`, `kafka`, `nats_jetstream`,
-	// `redis_stream`, `google_pub_sub`, `aws_sqs`, `azure_service_bus`.
-	Type string `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Consumer type. Supported values: <<postgresql>>, <<kafka>>, <<nats_jetstream>>, <<redis_stream>>, <<google_pub_sub>>, <<aws_sqs>>, <<azure_service_bus>>."`
+	// `redis_stream`, `google_pub_sub`, `aws_sqs`, `azure_service_bus`, `iggy`.
+	Type string `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Consumer type. Supported values: <<postgresql>>, <<kafka>>, <<nats_jetstream>>, <<redis_stream>>, <<google_pub_sub>>, <<aws_sqs>>, <<azure_service_bus>>, <<iggy>>."`
 
 	// Postgres allows defining options for consumer of postgresql type.
 	Postgres PostgresConsumerConfig `mapstructure:"postgresql" json:"postgresql" envconfig:"postgresql" yaml:"postgresql" toml:"postgresql" doc:"PostgreSQL outbox table consumer configuration. Used when type is <<postgresql>>."`
@@ -785,6 +787,8 @@ type Consumer struct {
 	AwsSqs AwsSqsConsumerConfig `mapstructure:"aws_sqs" json:"aws_sqs" envconfig:"aws_sqs" yaml:"aws_sqs" toml:"aws_sqs" doc:"AWS SQS consumer configuration. Used when type is <<aws_sqs>>."`
 	// AzureServiceBus allows defining options for consumer of azure_service_bus type.
 	AzureServiceBus AzureServiceBusConsumerConfig `mapstructure:"azure_service_bus" json:"azure_service_bus" envconfig:"azure_service_bus" yaml:"azure_service_bus" toml:"azure_service_bus" doc:"Azure Service Bus consumer configuration. Used when type is <<azure_service_bus>>."`
+	// Iggy allows defining options for consumer of iggy type.
+	Iggy IggyConsumerConfig `mapstructure:"iggy" json:"iggy" envconfig:"iggy" yaml:"iggy" toml:"iggy" doc:"Apache Iggy consumer configuration. Used when type is <<iggy>>."`
 }
 
 func decodeToNamedSlice(value string, target interface{}) error {
@@ -1093,6 +1097,65 @@ func (cfg NatsJetStreamConsumerConfig) Validate() error {
 		}
 	}
 	if cfg.PublicationDataMode.Enabled && cfg.PublicationDataMode.ChannelsHeader == "" {
+		return errors.New("channels_header is required for publication data mode")
+	}
+	return nil
+}
+
+// IggyConsumerConfig holds configuration for the Apache Iggy consumer.
+type IggyConsumerConfig struct {
+	// ConnectionString is the address and the credentials of the Iggy server.
+	// TLS is set with its tls, tls_domain and tls_ca_file options.
+	ConnectionString string `mapstructure:"connection_string" json:"connection_string" envconfig:"connection_string" yaml:"connection_string" toml:"connection_string" expose:"url" doc:"Iggy connection string, e.g. <<iggy://user:password@localhost:8090>> or <<iggy://personal_access_token@localhost:8090>>. Add <<?tls=true>> to use TLS, with <<tls_domain>> and <<tls_ca_file>> when needed."`
+	// Stream is the Iggy stream that holds the topics.
+	Stream string `mapstructure:"stream" json:"stream" envconfig:"stream" yaml:"stream" toml:"stream" expose:"full" doc:"Name of the Iggy stream that holds the topics."`
+	// Topics is the list of topics to consume from. They must exist.
+	Topics []string `mapstructure:"topics" json:"topics" envconfig:"topics" yaml:"topics" toml:"topics" expose:"full" doc:"List of Iggy topics to consume from. The topics must exist."`
+	// ConsumerGroup is created in each topic when missing. Centrifugo nodes
+	// with the same group share the partitions of the topics. A new group starts
+	// from the first message of each partition.
+	ConsumerGroup string `mapstructure:"consumer_group" json:"consumer_group" envconfig:"consumer_group" yaml:"consumer_group" toml:"consumer_group" expose:"full" doc:"Iggy consumer group name for coordinated consumption. Created in each topic when missing, starting from the first message."`
+	// MethodHeader is a user header to extract the method name for dispatching commands.
+	// If provided in message, then payload must be just a serialized API request object.
+	MethodHeader string `mapstructure:"method_header" default:"centrifugo-method" json:"method_header" envconfig:"method_header" yaml:"method_header" toml:"method_header" expose:"full" doc:"Iggy user header name that contains the API method name. When present, the payload is treated as a serialized API request. Default <<centrifugo-method>>."`
+	// PublicationDataMode configures publishing of message payloads directly to channels.
+	PublicationDataMode IggyPublicationDataModeConfig `mapstructure:"publication_data_mode" json:"publication_data_mode" envconfig:"publication_data_mode" yaml:"publication_data_mode" toml:"publication_data_mode" doc:"Configuration for publication data mode where the Iggy message payload is data to publish directly to channels."`
+}
+
+// IggyPublicationDataModeConfig holds settings for publication data mode.
+type IggyPublicationDataModeConfig struct {
+	// Enabled toggles publication data mode.
+	Enabled bool `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables publication data mode for the Iggy consumer. The message payload is published directly to channels instead of being treated as an API command."`
+	// ChannelsHeader is the name of the header that contains comma-separated channel names.
+	// Iggy limits a header value to 255 bytes.
+	ChannelsHeader string `mapstructure:"channels_header" default:"centrifugo-channels" json:"channels_header" envconfig:"channels_header" yaml:"channels_header" toml:"channels_header" expose:"full" doc:"Iggy user header name containing comma-separated target channel names. Default <<centrifugo-channels>>."`
+	// IdempotencyKeyHeader is the name of the header that contains an idempotency key for deduplication.
+	IdempotencyKeyHeader string `mapstructure:"idempotency_key_header" default:"centrifugo-idempotency-key" json:"idempotency_key_header" envconfig:"idempotency_key_header" yaml:"idempotency_key_header" toml:"idempotency_key_header" expose:"full" doc:"Iggy user header name for the publication idempotency key. Default <<centrifugo-idempotency-key>>."`
+	// DeltaHeader is the name of the header which tells whether to use delta compression.
+	DeltaHeader string `mapstructure:"delta_header" default:"centrifugo-delta" json:"delta_header" envconfig:"delta_header" yaml:"delta_header" toml:"delta_header" expose:"full" doc:"Iggy user header name for the delta compression flag. Default <<centrifugo-delta>>."`
+	// VersionHeader is the name of the header that contains the version of the publication.
+	VersionHeader string `mapstructure:"version_header" default:"centrifugo-version" json:"version_header" envconfig:"version_header" yaml:"version_header" toml:"version_header" expose:"full" doc:"Iggy user header name for the publication version. Default <<centrifugo-version>>."`
+	// VersionEpochHeader is the name of the header that contains the version epoch of the publication.
+	VersionEpochHeader string `mapstructure:"version_epoch_header" default:"centrifugo-version-epoch" json:"version_epoch_header" envconfig:"version_epoch_header" yaml:"version_epoch_header" toml:"version_epoch_header" expose:"full" doc:"Iggy user header name for the publication version epoch. Default <<centrifugo-version-epoch>>."`
+	// TagsHeaderPrefix is the prefix used to extract tags from message headers.
+	TagsHeaderPrefix string `mapstructure:"tags_header_prefix" default:"centrifugo-tag-" json:"tags_header_prefix" envconfig:"tags_header_prefix" yaml:"tags_header_prefix" toml:"tags_header_prefix" expose:"full" doc:"Prefix for Iggy user header names used to attach tags to publications. Default <<centrifugo-tag->>."`
+}
+
+// Validate validates the required fields.
+func (c IggyConsumerConfig) Validate() error {
+	if c.ConnectionString == "" {
+		return errors.New("connection_string is required")
+	}
+	if c.Stream == "" {
+		return errors.New("stream is required")
+	}
+	if len(c.Topics) == 0 {
+		return errors.New("topics list is empty")
+	}
+	if c.ConsumerGroup == "" {
+		return errors.New("consumer_group is required")
+	}
+	if c.PublicationDataMode.Enabled && c.PublicationDataMode.ChannelsHeader == "" {
 		return errors.New("channels_header is required for publication data mode")
 	}
 	return nil
