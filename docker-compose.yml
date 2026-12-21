@@ -7,6 +7,23 @@ services:
       - "4222:4222"
       - "8222:8222"
 
+  iggy:
+    image: apache/iggy:0.10.0
+    container_name: iggy
+    environment:
+      IGGY_ROOT_USERNAME: iggy
+      IGGY_ROOT_PASSWORD: iggy
+      IGGY_TCP_ADDRESS: 0.0.0.0:8090
+      IGGY_NODE_ADVERTISED_ADDRESS: localhost
+      IGGY_SHARDING_CPU_ALLOCATION: "2"
+    ports:
+      - "8090:8090"
+    # Iggy uses io_uring, which the default seccomp profile of Docker blocks.
+    security_opt:
+      - seccomp=unconfined
+    ulimits:
+      memlock: -1
+
   postgres:
     image: postgres:16
     container_name: postgres

@@ -79,6 +79,8 @@ func New(nodeID string, consumingHandler *api.ConsumingHandler, configs []Consum
 			consumer, err = NewAwsSqsConsumer(config.AwsSqs, dispatcher, common)
 		case configtypes.ConsumerTypeAzureServiceBus:
 			consumer, err = NewAzureServiceBusConsumer(config.AzureServiceBus, dispatcher, common)
+		case configtypes.ConsumerTypeIggy:
+			consumer, err = NewIggyConsumer(config.Iggy, dispatcher, common)
 		default:
 			closeConsumers()
 			return nil, fmt.Errorf("unknown consumer type: %s", config.Type)

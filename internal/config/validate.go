@@ -178,6 +178,8 @@ func (c Config) Validate() error {
 				err = config.AwsSqs.Validate()
 			case configtypes.ConsumerTypeAzureServiceBus:
 				err = config.AzureServiceBus.Validate()
+			case configtypes.ConsumerTypeIggy:
+				err = config.Iggy.Validate()
 			default:
 			}
 			if err != nil {
