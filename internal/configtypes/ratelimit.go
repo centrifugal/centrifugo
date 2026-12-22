@@ -7,7 +7,7 @@ import (
 
 // RateLimit configures client command rate limits.
 type RateLimit struct {
-	Action        string                 `mapstructure:"action" default:"reject" json:"action" envconfig:"action" yaml:"action" toml:"action" doc:"What a command refused by a command rate limit gets, unless the limit sets its own <<action>>: <<reject>> (default) answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Rejecting suits quotas a client is expected to hit and handle; disconnecting suits protection, where answering every command over the limit still costs reading and replying to it."`
+	Action        string                 `mapstructure:"action" default:"reject" json:"action" envconfig:"action" yaml:"action" toml:"action" expose:"full" doc:"What a command refused by a command rate limit gets, unless the limit sets its own <<action>>: <<reject>> (default) answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Rejecting suits quotas a client is expected to hit and handle; disconnecting suits protection, where answering every command over the limit still costs reading and replying to it."`
 	ClientCommand ClientCommandRateLimit `mapstructure:"client_command" json:"client_command" envconfig:"client_command" yaml:"client_command" toml:"client_command" doc:"Per-connection in-memory rate limits for client commands."`
 }
 
@@ -22,7 +22,7 @@ type ClientCommandRateLimit struct {
 type BucketContainer struct {
 	Enabled bool    `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables this rate limit."`
 	Buckets Buckets `json:"buckets" mapstructure:"buckets" envconfig:"buckets" yaml:"buckets" toml:"buckets" doc:"Token buckets defining the allowed rate. All listed buckets must allow a request for it to pass, letting you combine limits like 100/sec and 1000/min."`
-	Action  string  `mapstructure:"action" json:"action" envconfig:"action" yaml:"action" toml:"action" doc:"What a command refused by this limit gets: <<reject>> answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Empty uses <<client.rate_limit.action>>."`
+	Action  string  `mapstructure:"action" json:"action" envconfig:"action" yaml:"action" toml:"action" expose:"full" doc:"What a command refused by this limit gets: <<reject>> answers it with error <<111>> (too many requests), <<disconnect>> disconnects the connection with code <<3013>> (too many requests). Empty uses <<client.rate_limit.action>>."`
 }
 
 // Rate limit actions: what a command refused by a rate limit gets.

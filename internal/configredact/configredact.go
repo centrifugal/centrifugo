@@ -4,8 +4,9 @@
 //
 // Policy:
 //   - Only string-kind leaves are governed. Non-strings are always shown.
-//   - A string is a SECRET by default (safe-by-default); the `expose` struct
-//     tag opts specific fields into being shown: `expose:"full"` (shown as-is)
+//   - A string is a SECRET by default (safe-by-default), but each has to say what
+//     it is: `expose:"secret"`. The `expose` struct tag opts specific fields into
+//     being shown: `expose:"full"` (shown as-is)
 //     or `expose:"url"` (URL/DSN with credentials masked). `expose:"-"` hides
 //     the field from the tree entirely.
 //   - Secrets reveal presence (set/empty) only. With Options.Peek they also
@@ -21,6 +22,8 @@
 package configredact
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -46,6 +49,8 @@ const (
 	exposeFull = "full"
 	exposeURL  = "url"
 	exposeHide = "-"
+	// Any other value of the tag is as good: a value is a secret by default.
+	exposeSecret = "secret"
 )
 
 // Doc carries user-facing documentation for a field (from the `doc`/`default`
@@ -104,7 +109,7 @@ func Value(s, expose string, opts Options) string {
 	if s == "" {
 		return ""
 	}
-	switch expose {
+	switch expose = exposeFor(s, expose); expose {
 	case exposeFull:
 		return s
 	case exposeURL:
@@ -117,6 +122,23 @@ func Value(s, expose string, opts Options) string {
 		return maskSecret(s)
 	}
 	return maskFull
+}
+
+// exposeFor returns the policy for a value of an option tagged with expose. A
+// certificate option takes PEM content too, and works with the private key in
+// the same PEM: such a value is a secret.
+func exposeFor(s, expose string) string {
+	if expose != exposeFull {
+		return expose
+	}
+	const privateKey = "PRIVATE KEY"
+	if strings.Contains(s, privateKey) {
+		return exposeSecret
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(s); err == nil && bytes.Contains(decoded, []byte(privateKey)) {
+		return exposeSecret
+	}
+	return expose
 }
 
 func maskSecret(s string) string {
@@ -314,6 +336,7 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 func stringNode(opts Options, key, expose, defaultTag string, val, def reflect.Value) Node {
 	s := val.String()
 	ov := overridden(val, def, defaultTag)
+	expose = exposeFor(s, expose)
 	if expose == exposeFull {
 		return Node{Key: key, Kind: "string", Value: s, Overridden: ov}
 	}
@@ -419,16 +442,16 @@ func structChildren(opts Options, val, def reflect.Value, path string) []Node {
 		if def.IsValid() && def.Kind() == reflect.Struct {
 			fd = def.Field(i)
 		}
+		key := configtypes.JSONKey(f)
+		if key == "-" { // Not an option, also when embedded.
+			continue
+		}
 		if configtypes.IsSquash(f) { // flatten embedded/squashed structs (ChannelOptions, …)
 			out = append(out, structChildren(opts, fv, fd, path)...)
 			continue
 		}
 		expose := f.Tag.Get("expose")
 		if expose == exposeHide {
-			continue
-		}
-		key := configtypes.JSONKey(f)
-		if key == "-" {
 			continue
 		}
 		childPath := joinEnvPath(path, key)
