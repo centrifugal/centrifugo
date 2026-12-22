@@ -290,6 +290,10 @@ func readConfig(cmd *cobra.Command, configFile string, expand configtypes.Expand
 	meta.UnknownEnvs = checkEnvironmentVars(knownEnvVars)
 	meta.KnownEnvVars = knownEnvVars
 
+	if err := checkEnvConflicts(v.AllSettings(), knownEnvVars); err != nil {
+		return Config{}, Meta{}, err
+	}
+
 	cfg := *conf
 	cfg, deprecationWarnings := applyConfigMigrations(cfg)
 	meta.DeprecationWarnings = deprecationWarnings

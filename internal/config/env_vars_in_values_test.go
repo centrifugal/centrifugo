@@ -76,20 +76,47 @@ x = "${CENTRIFUGO_VAR_NESTED}"
 	}
 }
 
-// A direct variable of an option is more important than the file.
-func TestEnvVarsInValuesAndDirectVariable(t *testing.T) {
-	t.Setenv("CENTRIFUGO_VAR_SECRET", "from file")
-	t.Setenv("CENTRIFUGO_ADMIN_PASSWORD", "${CENTRIFUGO_VAR_SECRET}")
-	cfg, _, err := GetConfig(nil, writeConfig(t, "config.json", `{"admin":{"password":"${CENTRIFUGO_VAR_SECRET}"}}`))
-	require.NoError(t, err)
-	require.Equal(t, "${CENTRIFUGO_VAR_SECRET}", cfg.Admin.Password, "only values of the file are expanded")
-}
-
-// Variables the file refers to must be set even when the option is overridden.
-func TestMissingEnvVarOfOverriddenOption(t *testing.T) {
-	t.Setenv("CENTRIFUGO_ADMIN_PASSWORD", "direct")
-	_, _, err := GetConfig(nil, writeConfig(t, "config.json", `{"admin":{"password":"${CENTRIFUGO_VAR_MISSING}"}}`))
-	require.ErrorContains(t, err, `"CENTRIFUGO_VAR_MISSING" not found`)
+// An option which refers to a variable in the file can't be set with its own
+// variable too.
+func TestEnvVarsInValuesConflicts(t *testing.T) {
+	file := writeConfig(t, "config.json", `{
+  "admin": {"password": "${CENTRIFUGO_VAR_SECRET}", "secret": "text"},
+  "client": {"allowed_origins": ["https://a", "${CENTRIFUGO_VAR_SECRET}"]},
+  "channel": {"without_namespace": {"subscribe_proxy_name": "${CENTRIFUGO_VAR_SECRET}"}},
+  "proxies": [
+    {"name": "my-${CENTRIFUGO_VAR_NAME}", "endpoint": "${CENTRIFUGO_VAR_SECRET}", "http": {"static_headers": {"x": "${CENTRIFUGO_VAR_SECRET}"}}},
+    {"name": "other", "endpoint": "http://other", "http": {"static_headers": [{"key": "x", "value": "${CENTRIFUGO_VAR_SECRET}"}]}}
+  ]
+}`)
+	t.Setenv("CENTRIFUGO_VAR_SECRET", "s3cret")
+	t.Setenv("CENTRIFUGO_VAR_NAME", "proxy")
+	for _, tt := range []struct{ env, value, option string }{
+		{"CENTRIFUGO_ADMIN_PASSWORD", "d1rect", "admin.password"},
+		{"CENTRIFUGO_CLIENT_ALLOWED_ORIGINS", "https://d1rect", "client.allowed_origins.[1]"},
+		{"CENTRIFUGO_CHANNEL_WITHOUT_NAMESPACE_SUBSCRIBE_PROXY_NAME", "d1rect", "channel.without_namespace.subscribe_proxy_name"},
+		{"CENTRIFUGO_PROXIES_MY_PROXY_ENDPOINT", "http://d1rect", "proxies.[0].endpoint"},
+		{"CENTRIFUGO_PROXIES_MY_PROXY_HTTP_STATIC_HEADERS", `{"y":"d1rect"}`, "proxies.[0].http.static_headers.x"},
+		{"CENTRIFUGO_PROXIES_OTHER_HTTP_STATIC_HEADERS", `{"y":"d1rect"}`, "proxies.[1].http.static_headers.[0].value"},
+		{"CENTRIFUGO_PROXIES", `[{"name":"d1rect"}]`, "proxies.[0].endpoint"},
+		// Not conflicts.
+		{"CENTRIFUGO_ADMIN_PASSWORD", "", ""},
+		{"CENTRIFUGO_ADMIN_SECRET", "d1rect", ""},
+		{"CENTRIFUGO_PROXIES_OTHER_ENDPOINT", "http://d1rect", ""},
+		{"CENTRIFUGO_PROXIES", "added", ""},
+	} {
+		t.Run(tt.env+"="+tt.value, func(t *testing.T) {
+			t.Setenv(tt.env, tt.value)
+			_, _, err := GetConfig(nil, file)
+			if tt.option == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `option "`+tt.option+`" refers to`)
+			require.ErrorContains(t, err, "also set with "+tt.env+":")
+			require.NotContains(t, err.Error(), "s3cret")
+			require.NotContains(t, err.Error(), "d1rect")
+		})
+	}
 }
 
 func TestEnvVarsInValuesErrors(t *testing.T) {
