@@ -13,6 +13,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
+
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 )
 
 // backstopMargin is how long after shutdown.timeout the backstop ends a
@@ -154,7 +156,7 @@ func (r *runner) runApp(restarted bool, timeout time.Duration) (bool, *App) {
 	p := r.p
 	// Loaded before the baseline, so that it and the App see the same
 	// environment. New reports an error loading it.
-	_, _ = loadDotEnv()
+	_, _ = tools.LoadDotEnv()
 	baseline := watchBaseline(r.cmd, r.configFile)
 
 	// Before the first Start the signals aren't handled yet; afterwards they

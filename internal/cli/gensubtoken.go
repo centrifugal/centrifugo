@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/centrifugal/centrifugo/v6/internal/config"
 	"github.com/centrifugal/centrifugo/v6/internal/confighelpers"
 	"github.com/centrifugal/centrifugo/v6/internal/jwtverify"
 
@@ -42,7 +41,7 @@ func genSubToken(
 	cmd *cobra.Command, genSubTokenConfigFile string, genSubTokenUser string,
 	genSubTokenChannel string, genSubTokenTTL int64, genSubTokenQuiet bool,
 ) {
-	cfg, _, err := config.GetConfig(cmd, genSubTokenConfigFile)
+	cfg, _, err := getServerConfig(cmd, genSubTokenConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)

@@ -32,7 +32,6 @@ import (
 	"github.com/centrifugal/centrifugo/v6/internal/usage"
 
 	"github.com/centrifugal/centrifuge"
-	"github.com/joho/godotenv"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/rs/zerolog"
@@ -274,23 +273,10 @@ func (a *App) cleanupFailedNew() {
 	a.closeTier()
 }
 
-// loadDotEnv loads .env from the working directory when it exists. Variables
-// already set are not overridden, so loading it twice changes nothing. It
-// reports whether the file was loaded.
-func loadDotEnv() (bool, error) {
-	if !tools.FileExists(".env") {
-		return false, nil
-	}
-	if err := godotenv.Load(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 // setupConfigAndLogging loads .env and config (phase 1), then sets up logging,
 // the pid file and maxprocs and logs the banner (phase 2).
 func (a *App) setupConfigAndLogging() error {
-	dotEnvUsed, err := loadDotEnv()
+	dotEnvUsed, err := tools.LoadDotEnv()
 	if err != nil {
 		return a.fatal(err, "error loading .env file")
 	}

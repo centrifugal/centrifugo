@@ -256,7 +256,7 @@ func TestStringKeyValues_Decode(t *testing.T) {
 }
 
 func TestStringToStringKeyValuesHookFunc_WrongTypes(t *testing.T) {
-	hook := StringToStringKeyValuesHookFunc().(func(
+	hook := StringToStringKeyValuesHookFunc(ExpandEnvVars).(func(
 		f reflect.Type,
 		t reflect.Type,
 		data interface{},
@@ -345,7 +345,7 @@ func TestStringToStringKeyValuesHookFunc(t *testing.T) {
 		},
 	}
 
-	hook := StringToStringKeyValuesHookFunc().(func(
+	hook := StringToStringKeyValuesHookFunc(ExpandEnvVars).(func(
 		f reflect.Type,
 		t reflect.Type,
 		data interface{},

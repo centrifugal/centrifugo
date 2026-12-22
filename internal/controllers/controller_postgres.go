@@ -14,6 +14,7 @@ import (
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 )
@@ -180,7 +181,7 @@ func NewPostgresController(node *centrifuge.Node, conf PostgresControllerConfig)
 
 	ctx := context.Background()
 
-	poolConfig, err := pgxpool.ParseConfig(conf.DSN)
+	poolConfig, err := tools.ParsePostgresDSN(conf.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("error parsing postgres DSN: %w", err)
 	}
@@ -212,7 +213,7 @@ func NewPostgresController(node *centrifuge.Node, conf PostgresControllerConfig)
 	}
 
 	if conf.NotifyDSN != "" {
-		nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
+		nCfg, err := tools.ParsePostgresDSN(conf.NotifyDSN)
 		if err != nil {
 			pool.Close()
 			cancelFunc()

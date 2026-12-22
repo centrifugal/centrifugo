@@ -105,3 +105,26 @@ func TestMergeModes(t *testing.T) {
 		}
 	}
 }
+
+func TestRedisAddressErrorsHidePassword(t *testing.T) {
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	for _, address := range []string{"redis://:s3cret%zz@h:6379", "redis://:s3cret/x@h:6379", "redis://:123/s3cret@h:6379", "redis://:s3cret/x#1%zz@h:6379", "redis://:123/s3cret#x@h:6379"} {
+		_, _, err = CentrifugeRedisShards(node, configtypes.Redis{Address: []string{address}})
+		require.ErrorContains(t, err, "malformed Redis address")
+		require.NotContains(t, err.Error(), "s3cret")
+	}
+	// Other errors are kept.
+	_, _, err = CentrifugeRedisShards(node, configtypes.Redis{Address: []string{"redis://:s3cret@127.0.0.1:1"}})
+	require.ErrorContains(t, err, "127.0.0.1:1")
+	require.NotContains(t, err.Error(), "s3cret")
+}
+
+func TestCheckRedisAddress(t *testing.T) {
+	for _, address := range []string{
+		"127.0.0.1:6379", "redis://h:6379", "redis://u:p%40%2F@h:6379/3?connect_timeout=5s",
+		"rediss+sentinel://h:26379/1?sentinel_master_name=m", "redis+cluster://h:7000?addr=h2:7000", "unix:///var/run/redis.sock", "unix://u:p@/var/run/redis.sock?db=1",
+	} {
+		require.NoError(t, checkRedisAddress(address), address)
+	}
+}

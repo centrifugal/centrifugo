@@ -34,7 +34,7 @@ func (s *StringKeyValues) Decode(value string) error {
 	var m map[string]string
 	if err := json.Unmarshal([]byte(value), &m); err == nil {
 		// Convert map to slice, applying env var expansion
-		if err := expandEnvVars(m); err != nil {
+		if err := expandEnvVars(m, ExpandEnvVars); err != nil {
 			return err
 		}
 		result := make([]StringKeyValue, 0, len(m))
@@ -60,7 +60,7 @@ func (s *StringKeyValues) Decode(value string) error {
 		m2[kv.Key] = kv.Value
 	}
 
-	if err := expandEnvVars(m2); err != nil {
+	if err := expandEnvVars(m2, ExpandEnvVars); err != nil {
 		return err
 	}
 
@@ -73,7 +73,7 @@ func (s *StringKeyValues) Decode(value string) error {
 	return nil
 }
 
-func StringToStringKeyValuesHookFunc() mapstructure.DecodeHookFunc {
+func StringToStringKeyValuesHookFunc(expand ExpandFunc) mapstructure.DecodeHookFunc {
 	return func(f reflect.Type, t reflect.Type, data any) (any, error) {
 		if t != reflect.TypeOf(StringKeyValues{}) {
 			return data, nil
@@ -112,7 +112,7 @@ func StringToStringKeyValuesHookFunc() mapstructure.DecodeHookFunc {
 		}
 
 		// Apply env var expansion
-		if err := expandEnvVars(m); err != nil {
+		if err := expandEnvVars(m, expand); err != nil {
 			return nil, err
 		}
 

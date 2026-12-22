@@ -3,43 +3,12 @@ package configtypes
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
-	"regexp"
 
 	"github.com/go-viper/mapstructure/v2"
 )
 
 type MapStringString map[string]string
-
-var customEnvVarRegex = regexp.MustCompile(`\$\{(CENTRIFUGO_VAR_[^}]+)}`)
-
-func expandEnvVars(m map[string]string) error {
-	for key, val := range m {
-		// First check if all CENTRIFUGO_VAR_ environment variables exist.
-		matches := customEnvVarRegex.FindAllStringSubmatch(val, -1)
-		for _, match := range matches {
-			if len(match) > 1 {
-				envVar := match[1]
-
-				// Check if the environment variable exists.
-				if _, exists := os.LookupEnv(envVar); !exists {
-					return fmt.Errorf("environment variable %q not found", envVar)
-				}
-			}
-		}
-
-		// If all variables exist, do the replacement.
-		m[key] = customEnvVarRegex.ReplaceAllStringFunc(val, func(match string) string {
-			submatches := customEnvVarRegex.FindStringSubmatch(match)
-			if len(submatches) > 1 {
-				return os.Getenv(submatches[1])
-			}
-			return match // Fallback, shouldn't happen.
-		})
-	}
-	return nil
-}
 
 func (s *MapStringString) Decode(value string) error {
 	var m map[string]string
@@ -48,7 +17,7 @@ func (s *MapStringString) Decode(value string) error {
 		return err
 	}
 
-	err = expandEnvVars(m)
+	err = expandEnvVars(m, ExpandEnvVars)
 	if err != nil {
 		return err
 	}
@@ -57,7 +26,7 @@ func (s *MapStringString) Decode(value string) error {
 	return nil
 }
 
-func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
+func StringToMapStringStringHookFunc(expand ExpandFunc) mapstructure.DecodeHookFunc {
 	return func(f reflect.Type, t reflect.Type, data any) (any, error) {
 		if t != reflect.TypeOf(MapStringString{}) {
 			return data, nil
@@ -75,7 +44,7 @@ func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
 				}
 				m[key] = strValue
 			}
-			if err := expandEnvVars(m); err != nil {
+			if err := expandEnvVars(m, expand); err != nil {
 				return nil, err
 			}
 			return MapStringString(m), nil
@@ -105,7 +74,7 @@ func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
 
 				m[keyI] = valI
 			}
-			if err := expandEnvVars(m); err != nil {
+			if err := expandEnvVars(m, expand); err != nil {
 				return nil, err
 			}
 			return MapStringString(m), nil

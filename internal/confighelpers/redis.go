@@ -2,8 +2,11 @@ package confighelpers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
@@ -199,6 +202,9 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardC
 		redisAddresses = []string{"127.0.0.1:6379"}
 	}
 	for _, redisAddress := range redisAddresses {
+		if err := checkRedisAddress(redisAddress); err != nil {
+			return nil, err
+		}
 		conf := &centrifuge.RedisShardConfig{
 			Address: redisAddress,
 		}
@@ -269,4 +275,23 @@ func mergeModes(modes []string) string {
 	}
 
 	return strings.Join(result, ",")
+}
+
+// checkRedisAddress returns the errors centrifuge has for a malformed address,
+// but without the address in the text: it may have a password.
+func checkRedisAddress(address string) error {
+	if !strings.Contains(address, "://") {
+		return nil
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("malformed Redis address: %w", tools.HideURL(err))
+	}
+	if u.Scheme == "unix" || u.Path == "" {
+		return nil
+	}
+	if _, err := strconv.Atoi(strings.TrimPrefix(u.Path, "/")); err != nil {
+		return errors.New("malformed Redis address: what follows the host is not a number of Redis DB")
+	}
+	return nil
 }

@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/centrifugal/centrifugo/v6/internal/config"
-
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +25,7 @@ func CheckConfig() *cobra.Command {
 }
 
 func checkConfig(cmd *cobra.Command, checkConfigFile string, strict bool) {
-	cfg, cfgMeta, err := config.GetConfig(cmd, checkConfigFile)
+	cfg, cfgMeta, err := getServerConfig(cmd, checkConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)
@@ -40,6 +38,9 @@ func checkConfig(cmd *cobra.Command, checkConfigFile string, strict bool) {
 	if err != nil {
 		fmt.Printf("error validating config: %s\n", err)
 		os.Exit(1)
+	}
+	for _, msg := range cfgMeta.Warnings {
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %s\n", msg)
 	}
 	if strict && len(cfgMeta.UnknownKeys) > 0 {
 		fmt.Printf("unknown keys in config: %v\n", strings.Join(cfgMeta.UnknownKeys, ", "))
