@@ -8,6 +8,7 @@ import (
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 	"github.com/centrifugal/centrifugo/v6/internal/redisiam"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 )
 
 func BuildRedisShards(redisConf configtypes.Redis) ([]*RedisShard, error) {
@@ -70,7 +71,7 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]RedisShardConfig, erro
 			clusterAddresses := strings.Split(clusterAddress, ",")
 			for _, address := range clusterAddresses {
 				if _, _, err := net.SplitHostPort(address); err != nil {
-					return nil, fmt.Errorf("malformed Redis Cluster address: %s", address)
+					return nil, fmt.Errorf("malformed Redis Cluster address: %s", tools.HideCredentials(address))
 				}
 			}
 			conf := &RedisShardConfig{
@@ -95,7 +96,7 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]RedisShardConfig, erro
 			sentinelAddresses := strings.Split(sentinelAddress, ",")
 			for _, address := range sentinelAddresses {
 				if _, _, err := net.SplitHostPort(address); err != nil {
-					return nil, fmt.Errorf("malformed Redis Sentinel address: %s", address)
+					return nil, fmt.Errorf("malformed Redis Sentinel address: %s", tools.HideCredentials(address))
 				}
 			}
 			conf := &RedisShardConfig{

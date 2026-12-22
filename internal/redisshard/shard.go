@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/redisiam"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 
 	"github.com/redis/rueidis"
 	"github.com/rs/zerolog/log"
@@ -246,7 +247,7 @@ func optionsFromAddress(address string, options rueidis.ClientOption) (fromAddre
 
 	u, err := url.Parse(address)
 	if err != nil {
-		return result, fmt.Errorf("malformed connection address, not a valid URL: %w", err)
+		return result, fmt.Errorf("malformed connection address, %w", tools.HideURL(err))
 	}
 
 	var addresses []string
@@ -269,7 +270,7 @@ func optionsFromAddress(address string, options rueidis.ClientOption) (fromAddre
 		if u.Path != "" {
 			db, err := strconv.Atoi(strings.TrimPrefix(u.Path, "/"))
 			if err != nil {
-				return result, fmt.Errorf("can't parse Redis DB number from connection address: %s is not a number", u.Path)
+				return result, errors.New("can't parse Redis DB number from connection address: what follows the host is not a number")
 			}
 			result.ClientOption.SelectDB = db
 		}
