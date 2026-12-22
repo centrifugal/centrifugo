@@ -35,6 +35,7 @@ import (
 	"github.com/centrifugal/centrifugo/v6/internal/pgoutbox"
 	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgshard"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/jackc/pgx/v5"
@@ -401,7 +402,7 @@ func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig
 
 	ctx := context.Background()
 
-	poolConfig, err := pgxpool.ParseConfig(conf.DSN)
+	poolConfig, err := tools.ParsePostgresDSN(conf.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("postgres stream broker: parse config: %w", err)
 	}
@@ -421,7 +422,7 @@ func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig
 
 	var readPools []*pgxpool.Pool
 	for i, dsn := range conf.ReplicaDSN {
-		rcfg, err := pgxpool.ParseConfig(dsn)
+		rcfg, err := tools.ParsePostgresDSN(dsn)
 		if err != nil {
 			pool.Close()
 			for _, rp := range readPools {
@@ -479,7 +480,7 @@ func NewPostgresStreamBroker(n *centrifuge.Node, conf PostgresStreamBrokerConfig
 	if conf.UseNotify {
 		b.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
-			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
+			nCfg, err := tools.ParsePostgresDSN(conf.NotifyDSN)
 			if err != nil {
 				pool.Close()
 				for _, rp := range readPools {

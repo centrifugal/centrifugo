@@ -18,6 +18,7 @@ import (
 	"github.com/centrifugal/centrifugo/v6/internal/pgoutbox"
 	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgshard"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/jackc/pgx/v5"
@@ -465,7 +466,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	ctx := context.Background()
 
 	// Configure primary pool
-	poolConfig, err := pgxpool.ParseConfig(conf.DSN)
+	poolConfig, err := tools.ParsePostgresDSN(conf.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("postgres map broker: parse config: %w", err)
 	}
@@ -506,7 +507,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	if conf.UseNotify {
 		e.notifier = pgoutbox.NewNotifier(conf.NumShards)
 		if conf.NotifyDSN != "" {
-			nCfg, err := pgxpool.ParseConfig(conf.NotifyDSN)
+			nCfg, err := tools.ParsePostgresDSN(conf.NotifyDSN)
 			if err != nil {
 				pool.Close()
 				cancel()
@@ -535,7 +536,7 @@ func NewPostgresMapBroker(n *centrifuge.Node, conf PostgresMapBrokerConfig) (*Po
 	// Create replica pools if configured
 	if len(conf.ReplicaDSN) > 0 {
 		for _, connStr := range conf.ReplicaDSN {
-			replicaConfig, err := pgxpool.ParseConfig(connStr)
+			replicaConfig, err := tools.ParsePostgresDSN(connStr)
 			if err != nil {
 				pool.Close()
 				for _, rp := range e.readPools {
