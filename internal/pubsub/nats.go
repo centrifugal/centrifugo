@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
+	"github.com/centrifugal/centrifugo/v6/internal/tools"
 
 	"github.com/nats-io/nats.go"
 )
@@ -41,7 +42,7 @@ func NewNatsPubSub(cfg configtypes.NatsEmptyPrefixed, subjectName string) (*Nats
 	}
 	nc, err := nats.Connect(url, options...)
 	if err != nil {
-		return nil, fmt.Errorf("error connecting to NATS for pubsub: %w", err)
+		return nil, fmt.Errorf("error connecting to NATS for pubsub: %w", tools.HideURL(err))
 	}
 	return &NatsPubSub{
 		conn:    nc,
