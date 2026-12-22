@@ -45,8 +45,9 @@ type Setter interface {
 	Set(value string) error
 }
 
+// Error has the name of the variable and the reason, without the value.
 func (e *ParseError) Error() string {
-	return fmt.Sprintf("envconfig.Process: assigning %[1]s to %[2]s: converting '%[3]s' to type %[4]s. details: %[5]s", e.KeyName, e.FieldName, e.Value, e.TypeName, e.Err)
+	return fmt.Sprintf("envconfig.Process: assigning %s to %s: converting to type %s. details: %s", e.KeyName, e.FieldName, e.TypeName, e.Err)
 }
 
 // VarInfo maintains information about the configuration variable
