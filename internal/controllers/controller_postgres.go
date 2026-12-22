@@ -305,9 +305,11 @@ func (c *PostgresController) EnsureSchema(ctx context.Context) error {
 		}
 	}
 
-	// The controller has no migrations registered today (controllerSchemaVersion=1).
-	// When the first one ships it goes here, mirroring pgmapbroker/pgstreambroker
-	// — pgschema.ApplyMigrationInTx per version with a single MigrationVariant
+	// The controller has no migrations registered today. When the first one
+	// ships it goes here, mirroring pgmapbroker/pgstreambroker: the migrations
+	// AND the DDL below run under pgschema.AcquireMigrationLock (a migration
+	// running while another node's DDL creates the same functions fails), with
+	// pgschema.ApplyMigrationInTx per version and a single MigrationVariant
 	// (controller has just one prefix), before the DDL render below. Migration
 	// SQL should use the same __PREFIX__ placeholder as the schema template
 	// so it works with any user-configured TablePrefix.
