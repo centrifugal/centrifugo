@@ -799,7 +799,9 @@ func decodeToNamedSlice(value string, target interface{}) error {
 		// If the value is empty, leave the slice as it is.
 		return nil
 	}
-	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+	// Names can't start with a bracket: a JSON array which is not closed is an
+	// error, not names made of its parts.
+	if strings.HasPrefix(value, "[") {
 		// Unmarshal JSON array into a temporary slice
 		if err := json.Unmarshal([]byte(value), target); err != nil {
 			return fmt.Errorf("failed to unmarshal JSON array: %w", err)
