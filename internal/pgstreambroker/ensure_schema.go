@@ -78,37 +78,6 @@ func (e *PostgresStreamBroker) migrationVariants(template string) []pgschema.Mig
 	}
 }
 
-// runMigrationsUnderLock — see pgmapbroker.runMigrationsUnderLock; identical
-// shape and rationale, scoped to this broker's prefix tables.
-func (e *PostgresStreamBroker) runMigrationsUnderLock(ctx context.Context, label string) error {
-	release, err := pgschema.AcquireMigrationLock(ctx, e.pool, label)
-	if err != nil {
-		return err
-	}
-	defer release()
-
-	dbVersion, isFresh, err := pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
-	if err != nil {
-		return err
-	}
-	if isFresh {
-		return nil
-	}
-	if err := pgschema.CheckDowngrade(label, dbVersion, schemaVersion); err != nil {
-		return err
-	}
-	for v := dbVersion + 1; v <= schemaVersion; v++ {
-		sql, ok := schemaMigrations[v]
-		if !ok {
-			return fmt.Errorf("%s: missing schemaMigrations[%d] at runtime (schemaVersion=%d)", label, v, schemaVersion)
-		}
-		if err := pgschema.ApplyMigrationInTx(ctx, e.pool, label, v, e.migrationVariants(sql)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // EnsureSchema creates all required database objects idempotently.
 //
 // Flow:
@@ -116,14 +85,17 @@ func (e *PostgresStreamBroker) runMigrationsUnderLock(ctx context.Context, label
 //     propagate — see pgschema.ReadSchemaVersion).
 //  2. Fast path: version matches AND probe ok AND partitioned shape verified
 //     → reconcile shard_lock + lookahead partitions and return.
-//  3. Reject downgrade.
-//  4. Run pending migrations BEFORE DDL, each in its own transaction with
+//  3. Take the migration advisory lock for the rest, and re-check the fast
+//     path inside it: see pgmapbroker.EnsureSchema for why migrations and
+//     DDL of different nodes must not overlap.
+//  4. Reject downgrade.
+//  5. Run pending migrations BEFORE DDL, each in its own transaction with
 //     atomic schema_version bump.
-//  5. Render and run DDL for both variants (CREATE OR REPLACE picks up the
+//  6. Render and run DDL for both variants (CREATE OR REPLACE picks up the
 //     latest function bodies; CREATE TABLE IF NOT EXISTS is a no-op when
 //     migrations have already brought the shape current).
-//  6. Reconcile shard_lock; verify partitioned shape; pre-create partitions.
-//  7. Final schema_version write — fatal on failure.
+//  7. Reconcile shard_lock; verify partitioned shape; pre-create partitions.
+//  8. Final schema_version write — fatal on failure.
 func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
 	const label = "pgstreambroker"
 
@@ -131,39 +103,36 @@ func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if done, err := e.ensureCurrentSchema(ctx, dbVersion, isFresh); done || err != nil {
+		return err
+	}
 
-	// Fast path: version current, both variants' history tables exist, partition
-	// shape ok. Probe BOTH variants (not just the active one): the two variants
-	// are created by separate Exec calls, so a partial fresh install can commit
-	// one and fail the other transiently. Trusting only the active variant would
-	// take the fast path and then fail in reconcileShardLock (which touches both)
-	// on the missing tables, before reaching the idempotent DDL that recreates
-	// them — wedging the broker on every restart. If a variant is missing, fall
-	// through and re-apply DDL to self-heal.
-	if !isFresh && dbVersion == schemaVersion {
-		if e.bothVariantsPresent(ctx) {
-			if err := e.verifyPartitionedShape(ctx); err != nil {
-				return err
-			}
-			if err := e.reconcileShardLock(ctx); err != nil {
-				return err
-			}
-			return e.ensureInitialPartitions(ctx)
-		}
+	release, err := pgschema.AcquireMigrationLock(ctx, e.pool, label)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	dbVersion, isFresh, err = pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
+	if err != nil {
+		return err
+	}
+	if done, err := e.ensureCurrentSchema(ctx, dbVersion, isFresh); done || err != nil {
+		return err
 	}
 
 	if !isFresh {
 		if err := pgschema.CheckDowngrade(label, dbVersion, schemaVersion); err != nil {
 			return err
 		}
-	}
-
-	// Migrations run BEFORE DDL, under a Postgres advisory lock so concurrent
-	// rolling-deploy upgrades can't run the same migration chain twice.
-	// See pgmapbroker.EnsureSchema for the full rationale.
-	if !isFresh {
-		if err := e.runMigrationsUnderLock(ctx, label); err != nil {
-			return err
+		for v := dbVersion + 1; v <= schemaVersion; v++ {
+			sql, ok := schemaMigrations[v]
+			if !ok {
+				return fmt.Errorf("%s: missing schemaMigrations[%d] at runtime (schemaVersion=%d)", label, v, schemaVersion)
+			}
+			if err := pgschema.ApplyMigrationInTx(ctx, e.pool, label, v, e.migrationVariants(sql)); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -194,6 +163,29 @@ func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
 	// Final schema_version write — see pgmapbroker for the rationale on
 	// "fatal on failure".
 	return pgschema.SetSchemaVersion(ctx, e.pool, label, schemaVersion, e.versionTables())
+}
+
+// ensureCurrentSchema is EnsureSchema's fast path: if the schema is at the
+// current version, both variants' history tables exist and the partition
+// shape is ok, it reconciles shard_lock, pre-creates the lookahead partitions
+// and reports done. Probe BOTH variants (not just the active one): the two
+// variants are created by separate Exec calls, so a partial fresh install can
+// commit one and fail the other transiently. Trusting only the active variant
+// would take the fast path and then fail in reconcileShardLock (which touches
+// both) on the missing tables, before reaching the idempotent DDL that
+// recreates them — wedging the broker on every restart. If a variant is
+// missing, fall through and re-apply DDL to self-heal.
+func (e *PostgresStreamBroker) ensureCurrentSchema(ctx context.Context, dbVersion int, isFresh bool) (bool, error) {
+	if isFresh || dbVersion != schemaVersion || !e.bothVariantsPresent(ctx) {
+		return false, nil
+	}
+	if err := e.verifyPartitionedShape(ctx); err != nil {
+		return true, err
+	}
+	if err := e.reconcileShardLock(ctx); err != nil {
+		return true, err
+	}
+	return true, e.ensureInitialPartitions(ctx)
 }
 
 // verifyPartitionedShape probes pg_partitioned_table for the active variant's

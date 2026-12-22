@@ -160,7 +160,9 @@ type MigrationVariant struct {
 // IsRetryableSchemaExecErr reports whether err is a conflict caused by several
 // nodes running the same idempotent schema DDL at the same time. That is the
 // normal situation on a cluster start or a rolling restart: every node runs its
-// own EnsureSchema against the same database and nothing serialises them.
+// own EnsureSchema against the same database. The brokers run their DDL under
+// AcquireMigrationLock, but the controller doesn't, and a node of an earlier
+// release ran it without the lock.
 //
 //   - 40P01 deadlock_detected — nodes taking the same catalog locks in
 //     different orders.
@@ -329,15 +331,17 @@ func applyMigrationOnce(ctx context.Context, p txBeginner, label string, version
 // `label`. Callers MUST defer the returned release function. While the lock
 // is held, every concurrent AcquireMigrationLock call against the same
 // Postgres instance and same label blocks — serialising the migration loop
-// across nodes during a rolling deploy.
+// and the DDL after it across nodes, on a rolling deploy as on a fresh
+// install started on every node at once.
 //
-// Implementation: a dedicated connection is checked out of the pool and held
-// for the lifetime of the lock. Migrations themselves run on different pool
-// connections; advisory locks are visible globally on the server, so the
-// lock-holding connection's identity is sufficient to serialise others.
+// Implementation: the lock is held by a connection of its own, opened with the
+// pool's connection config but outside the pool, for the lifetime of the lock.
+// Migrations and DDL run on the pool's connections, so a pool of one
+// connection doesn't wait for the one the lock holds; advisory locks are
+// visible globally on the server, so the lock-holding connection's identity is
+// sufficient to serialise others.
 //
-// The release function explicitly executes pg_advisory_unlock BEFORE returning
-// the connection to the pool, so the next pool user does not inherit the lock.
+// The release function executes pg_advisory_unlock and closes the connection.
 // If unlock fails (e.g. the connection has died), Postgres releases the lock
 // automatically on session end — no lock is ever stranded across process
 // crashes.
@@ -347,12 +351,12 @@ func applyMigrationOnce(ctx context.Context, p txBeginner, label string, version
 // scopes (e.g. pgmapbroker migrations never block pgstreambroker migrations).
 func AcquireMigrationLock(ctx context.Context, p *pgxpool.Pool, label string) (release func(), err error) {
 	lockID := migrationLockID(label)
-	conn, err := p.Acquire(ctx)
+	conn, err := pgx.ConnectConfig(ctx, p.Config().ConnConfig)
 	if err != nil {
 		return nil, fmt.Errorf("%s: acquire migration lock connection: %w", label, err)
 	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockID); err != nil {
-		conn.Release()
+		_ = conn.Close(context.Background())
 		return nil, fmt.Errorf("%s: pg_advisory_lock(%d): %w", label, lockID, err)
 	}
 	return func() {
@@ -360,7 +364,7 @@ func AcquireMigrationLock(ctx context.Context, p *pgxpool.Pool, label string) (r
 		// already canceled. Best-effort: a dead connection still gets reaped
 		// server-side, releasing the lock at session end.
 		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, lockID)
-		conn.Release()
+		_ = conn.Close(context.Background())
 	}, nil
 }
 

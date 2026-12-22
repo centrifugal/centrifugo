@@ -816,49 +816,8 @@ func (e *PostgresMapBroker) migrationVariants(template string) []pgschema.Migrat
 	}
 }
 
-// runMigrationsUnderLock acquires the migration advisory lock, re-reads
-// schema_version inside the lock (in case another node finished the upgrade
-// while we were waiting), and applies pending migrations sequentially. Each
-// migration runs in its own transaction with an atomic version bump; failure
-// of any migration rolls back its tx and returns the error, leaving the DB
-// at the last successfully-committed version.
-func (e *PostgresMapBroker) runMigrationsUnderLock(ctx context.Context, label string) error {
-	release, err := pgschema.AcquireMigrationLock(ctx, e.pool, label)
-	if err != nil {
-		return err
-	}
-	defer release()
-
-	dbVersion, isFresh, err := pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
-	if err != nil {
-		return err
-	}
-	if isFresh {
-		// Another node dropped the schema while we were waiting (operator
-		// intervention). Bail out — the outer EnsureSchema's DDL path will
-		// rebuild from scratch.
-		return nil
-	}
-	// Recheck downgrade inside the lock: the dbVersion may have advanced past
-	// schemaVersion while we waited (the other migrator was running a newer
-	// binary).
-	if err := pgschema.CheckDowngrade(label, dbVersion, schemaVersion); err != nil {
-		return err
-	}
-	for v := dbVersion + 1; v <= schemaVersion; v++ {
-		sql, ok := schemaMigrations[v]
-		if !ok {
-			// init() already validated contiguity — reaching here means a
-			// concurrent map mutation in a test forgot cleanup. Fail loud.
-			return fmt.Errorf("%s: missing schemaMigrations[%d] at runtime (schemaVersion=%d)", label, v, schemaVersion)
-		}
-		if err := pgschema.ApplyMigrationInTx(ctx, e.pool, label, v, e.migrationVariants(sql)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
+// EnsureSchema creates or upgrades the schema of both variants. Every node
+// runs it on start, against the same database.
 func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 	const label = "pgmapbroker"
 
@@ -871,36 +830,35 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 		return err
 	}
 
-	// 2. Fast path: version matches AND the primary table exists. Reconcile
-	//    shard_lock (load-bearing, see comment in reconcileShardLock), refresh
-	//    the partition lookahead, and return without touching DDL.
-	if !isFresh && dbVersion == schemaVersion {
-		// Probe BOTH variants' primary tables, not just the active one. The two
-		// variants (jsonb + binary) are created by separate Exec calls, so a
-		// partial fresh install can commit one variant's DDL (including its
-		// schema_version row) and fail the other's on a transient error. Probing
-		// only the active variant would then take the fast path and fail in
-		// reconcileShardLock (which touches both variants) on the missing tables,
-		// before ever reaching the idempotent DDL that recreates them — wedging
-		// the broker on every subsequent restart. If a variant is missing, fall
-		// through and re-apply DDL (idempotent) to self-heal.
-		if e.bothVariantsPresent(ctx) {
-			if err := e.reconcileShardLock(ctx); err != nil {
-				return err
-			}
-			// Partitions are the one part of the schema that expires: the
-			// lookahead window advances with the calendar, so a node coming
-			// back after the cluster was down longer than
-			// PartitionLookaheadDays finds today's partition missing. Without
-			// this the gap stays open until the partition worker's first tick
-			// — a full CleanupInterval of publishes failing with "no partition
-			// for value". pgstreambroker and the Postgres controller already
-			// close it on their fast paths.
-			return e.ensurePartitionedStream(ctx)
-		}
+	// 2. Fast path: version matches AND the primary tables exist, without
+	//    the lock.
+	if done, err := e.ensureCurrentSchema(ctx, dbVersion, isFresh); done || err != nil {
+		return err
 	}
 
-	// 3. Reject downgrade. A binary running schemaVersion=N against a DB at
+	// 3. Everything else runs under a Postgres advisory lock, so nodes
+	//    starting together create or upgrade the schema one after another.
+	//    A migration must not run while another node runs the DDL: on a fresh
+	//    install the DDL commits schema_version = 1 before its functions, and
+	//    a node reading that version would run the migrations, whose CREATE
+	//    OR REPLACE FUNCTION fails on a function the DDL creates meanwhile.
+	release, err := pgschema.AcquireMigrationLock(ctx, e.pool, label)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	// 4. Re-read schema_version inside the lock: another node may have
+	//    created or upgraded the schema while we were waiting.
+	dbVersion, isFresh, err = pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
+	if err != nil {
+		return err
+	}
+	if done, err := e.ensureCurrentSchema(ctx, dbVersion, isFresh); done || err != nil {
+		return err
+	}
+
+	// 5. Reject downgrade. A binary running schemaVersion=N against a DB at
 	//    M>N has no way to roll back the M-only migrations that may have
 	//    altered table shapes.
 	if !isFresh {
@@ -909,12 +867,7 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 		}
 	}
 
-	// 4. Run pending migrations BEFORE DDL, under a Postgres advisory lock so
-	//    a rolling deploy can't race two nodes through the same migration
-	//    chain. Within the lock we RE-READ schema_version — another node may
-	//    have completed the upgrade while we were waiting on the lock, in
-	//    which case the migration loop is a no-op for us. The lock is
-	//    released before DDL, which is idempotent and safely concurrent.
+	// 6. Run pending migrations BEFORE DDL.
 	//
 	//      (a) Migrations before DDL because the DDL template (`schema.sql`)
 	//          reflects the LATEST shape and may contain
@@ -927,12 +880,20 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 	//    Fresh-install case (isFresh=true) skips this loop: there's nothing
 	//    to upgrade from, and DDL produces the baseline at the latest shape.
 	if !isFresh {
-		if err := e.runMigrationsUnderLock(ctx, label); err != nil {
-			return err
+		for v := dbVersion + 1; v <= schemaVersion; v++ {
+			sql, ok := schemaMigrations[v]
+			if !ok {
+				// init() already validated contiguity — reaching here means a
+				// concurrent map mutation in a test forgot cleanup. Fail loud.
+				return fmt.Errorf("%s: missing schemaMigrations[%d] at runtime (schemaVersion=%d)", label, v, schemaVersion)
+			}
+			if err := pgschema.ApplyMigrationInTx(ctx, e.pool, label, v, e.migrationVariants(sql)); err != nil {
+				return err
+			}
 		}
 	}
 
-	// 5. Render and run DDL for both variants. Fresh install creates
+	// 7. Render and run DDL for both variants. Fresh install creates
 	//    everything at the latest shape; upgrade is idempotent and picks up
 	//    new functions / indexes from schema.sql.
 	jsonbSQL := renderSchema(e.names.jsonbPrefix, false)
@@ -948,7 +909,7 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 		}
 	}
 
-	// 6. Populate/trim shard_lock and ensure the partitioned stream is set up.
+	// 8. Populate/trim shard_lock and ensure the partitioned stream is set up.
 	if err := e.reconcileShardLock(ctx); err != nil {
 		return err
 	}
@@ -956,12 +917,45 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 		return err
 	}
 
-	// 7. Final schema_version write. For an upgrade, the migration txs have
+	// 9. Final schema_version write. For an upgrade, the migration txs have
 	//    already set it; this UPDATE is a no-op. For a fresh install the
 	//    schema.sql DDL inserted (1, 1), and this UPDATE bumps it to the
 	//    current schemaVersion. Fatal on failure — leaving a fresh install
 	//    stuck at version=1 would re-run the migration chain on next start.
 	return pgschema.SetSchemaVersion(ctx, e.pool, label, schemaVersion, e.versionTables())
+}
+
+// ensureCurrentSchema is EnsureSchema's fast path: if the schema is at the
+// current version and both variants' primary tables exist, it reconciles
+// shard_lock, refreshes the partition lookahead and reports done.
+func (e *PostgresMapBroker) ensureCurrentSchema(ctx context.Context, dbVersion int, isFresh bool) (bool, error) {
+	if isFresh || dbVersion != schemaVersion {
+		return false, nil
+	}
+	// Probe BOTH variants' primary tables, not just the active one. The two
+	// variants (jsonb + binary) are created by separate Exec calls, so a
+	// partial fresh install can commit one variant's DDL (including its
+	// schema_version row) and fail the other's on a transient error. Probing
+	// only the active variant would then take the fast path and fail in
+	// reconcileShardLock (which touches both variants) on the missing tables,
+	// before ever reaching the idempotent DDL that recreates them — wedging
+	// the broker on every subsequent restart. If a variant is missing, fall
+	// through and re-apply DDL (idempotent) to self-heal.
+	if !e.bothVariantsPresent(ctx) {
+		return false, nil
+	}
+	if err := e.reconcileShardLock(ctx); err != nil {
+		return true, err
+	}
+	// Partitions are the one part of the schema that expires: the
+	// lookahead window advances with the calendar, so a node coming
+	// back after the cluster was down longer than
+	// PartitionLookaheadDays finds today's partition missing. Without
+	// this the gap stays open until the partition worker's first tick
+	// — a full CleanupInterval of publishes failing with "no partition
+	// for value". pgstreambroker and the Postgres controller already
+	// close it on their fast paths.
+	return true, e.ensurePartitionedStream(ctx)
 }
 
 // Subscribe delegates to inner Broker when configured, and has the meta of

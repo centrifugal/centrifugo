@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgtest"
 
 	"github.com/centrifugal/centrifuge"
@@ -1831,6 +1832,50 @@ func TestPostgresMapBroker_EnsureSchema_ConcurrentNodes(t *testing.T) {
 		verifySchemaComplete(t, ctx, brokers[0].pool, "cf_map_", true)
 		verifySchemaComplete(t, ctx, brokers[0].pool, "cf_binary_map_", false)
 	}
+}
+
+// TestPostgresMapBroker_EnsureSchema_UnderMigrationLock pins that a node
+// creates the schema under the migration lock, as it migrates one: on a fresh
+// install the DDL commits schema_version = 1 before its functions, so a node
+// starting meanwhile would run the migrations, and their CREATE OR REPLACE
+// FUNCTION fails on a function the DDL creates at the same time (23505 on
+// pg_proc). A pool of one connection must not wait for the lock's.
+func TestPostgresMapBroker_EnsureSchema_UnderMigrationLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node, _ := centrifuge.New(centrifuge.Config{})
+	broker, err := NewPostgresMapBroker(node, PostgresMapBrokerConfig{
+		DSN:       getPostgresConnString(t),
+		NumShards: 4,
+		PoolSize:  1,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = broker.Close(ctx)
+		_ = node.Shutdown(ctx)
+	})
+
+	unlock, err := pgschema.AcquireMigrationLock(ctx, broker.pool, "pgmapbroker")
+	require.NoError(t, err)
+	var unlockOnce sync.Once
+	release := func() { unlockOnce.Do(unlock) }
+	t.Cleanup(release) // Before the broker's Close on a failure.
+	done := make(chan error, 1)
+	go func() { done <- broker.EnsureSchema(ctx) }()
+	require.Never(t, func() bool { return len(done) > 0 }, 300*time.Millisecond, 20*time.Millisecond)
+	_, isFresh, err := pgschema.ReadSchemaVersion(ctx, broker.pool, broker.names.schemaVersion)
+	require.NoError(t, err)
+	require.True(t, isFresh, "schema created while another node holds the migration lock")
+
+	release()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("EnsureSchema did not finish after the lock was released")
+	}
+	verifySchemaComplete(t, ctx, broker.pool, "cf_map_", true)
+	verifySchemaComplete(t, ctx, broker.pool, "cf_binary_map_", false)
 }
 
 // TestPostgresMapBroker_EnsureSchema_PartialState tests that EnsureSchema handles partial schema.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/metrics"
+	"github.com/centrifugal/centrifugo/v6/internal/pgschema"
 	"github.com/centrifugal/centrifugo/v6/internal/pgtest"
 
 	"github.com/centrifugal/centrifuge"
@@ -125,6 +126,53 @@ func hardResetTestSchema(tb testing.TB, e *PostgresStreamBroker) {
 			_, _ = e.pool.Exec(ctx, sql)
 		}
 	}
+}
+
+// TestPostgresStreamBroker_EnsureSchema_UnderMigrationLock pins that a node
+// creates the schema under the migration lock, as it migrates one: on a fresh
+// install the DDL commits schema_version = 1 before its functions, so a node
+// starting meanwhile would run the migrations, and their CREATE OR REPLACE
+// FUNCTION fails on a function the DDL creates at the same time (23505 on
+// pg_proc). A pool of one connection must not wait for the lock's.
+func TestPostgresStreamBroker_EnsureSchema_UnderMigrationLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{
+		DSN:       getPostgresConnString(t),
+		NumShards: 4,
+		PoolSize:  1,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = e.Close(context.Background())
+		_ = node.Shutdown(context.Background())
+	})
+
+	unlock, err := pgschema.AcquireMigrationLock(ctx, e.pool, "pgstreambroker")
+	require.NoError(t, err)
+	var unlockOnce sync.Once
+	release := func() { unlockOnce.Do(unlock) }
+	t.Cleanup(release) // Before the broker's Close on a failure.
+	done := make(chan error, 1)
+	go func() { done <- e.EnsureSchema(ctx) }()
+	require.Never(t, func() bool { return len(done) > 0 }, 300*time.Millisecond, 20*time.Millisecond)
+	_, isFresh, err := pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
+	require.NoError(t, err)
+	require.True(t, isFresh, "schema created while another node holds the migration lock")
+
+	release()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("EnsureSchema did not finish after the lock was released")
+	}
+	version, isFresh, err := pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)
+	require.NoError(t, err)
+	require.False(t, isFresh)
+	require.Equal(t, schemaVersion, version)
 }
 
 // TestPostgresStreamBroker_EnsureSchema_ConcurrentNodes reproduces a cluster
