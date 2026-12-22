@@ -109,7 +109,7 @@ func NewManager(rawURL string, opts ...Option) (*Manager, error) {
 		return nil, ErrInvalidURL
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("endpoint must have http:// or https:// scheme, got: %s", rawURL)
+		return nil, errors.New("endpoint must have http:// or https:// scheme")
 	}
 
 	mng := &Manager{

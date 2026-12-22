@@ -120,7 +120,7 @@ func (b *NatsBroker) initConnection() error {
 		}
 		nc, err := nats.Connect(url, options...)
 		if err != nil {
-			initErr = fmt.Errorf("error connecting to %s: %w", url, err)
+			initErr = fmt.Errorf("error connecting to %s: %w", tools.HideCredentials(url), tools.HideURL(err))
 			return
 		}
 		b.nc = nc
@@ -151,7 +151,7 @@ func (b *NatsBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler) error
 	if err != nil {
 		return fmt.Errorf("error initializing nats connection: %w", err)
 	}
-	log.Info().Str("broker", "nats").Str("url", tools.StripPassword(b.config.URL)).Msg("broker running")
+	log.Info().Str("broker", "nats").Str("url", tools.HideCredentials(b.config.URL)).Msg("broker running")
 	return nil
 }
 

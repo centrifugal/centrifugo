@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"errors"
+	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -64,4 +67,30 @@ func TestGetLogURLs(t *testing.T) {
 		actual := RedactedLogURLs(input...)
 		require.Equal(t, expected, actual)
 	})
+}
+
+func TestHideCredentials(t *testing.T) {
+	for addresses, want := range map[string]string{
+		"nats://127.0.0.1:4222":                   "nats://127.0.0.1:4222",
+		"a.b-c:4222, [::1]:4222":                  "a.b-c:4222,[::1]:4222",
+		"nats://u:s3cret@a:1,nats://u:s3cret@b:2": "***@a:1,***@b:2",
+		"u:s3cret@a:1":                            "***@a:1",
+		"nats://s3cret@a:1":                       "***@a:1",
+		"nats://u:12/s3cret@a:1":                  "***@a:1",
+		"nats://u:s3@cret@a:1":                    "***@a:1",
+		"nats://u:pa,s3cret@a":                    "<invalid_address>,***@a",
+		"nats://a:1?password=s3cret":              "<invalid_address>",
+	} {
+		require.Equal(t, want, HideCredentials(addresses))
+	}
+}
+
+func TestHideURL(t *testing.T) {
+	for _, address := range []string{"redis://:s3cret%zz@h", "redis://:s3cret/x@h"} {
+		_, err := url.Parse(address)
+		require.ErrorContains(t, err, "s3cret")
+		require.Equal(t, ErrInvalidURL, HideURL(fmt.Errorf("wrapped: %w", err)))
+	}
+	other := errors.New("no servers")
+	require.Equal(t, other, HideURL(other))
 }

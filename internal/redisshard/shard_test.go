@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
+
 	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 )
@@ -369,4 +371,23 @@ func TestNewRedisShardStartupWaitTimeoutWithZeroIOTimeoutInAddress(t *testing.T)
 	})
 	require.NoError(t, err)
 	shard.Close()
+}
+
+func TestAddressErrorsHidePassword(t *testing.T) {
+	for _, address := range []string{"redis://:s3cret%zz@h:6379", "redis://:s3cret/x@h:6379", "redis://:123/s3cret@h:6379"} {
+		_, err := optionsFromAddress(address, rueidis.ClientOption{})
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "s3cret")
+	}
+}
+
+func TestClusterAndSentinelAddressErrorsHidePassword(t *testing.T) {
+	for _, redis := range []configtypes.Redis{
+		{ClusterAddress: []string{"redis://:s3cret@h:6379"}},
+		{SentinelAddress: []string{"redis://:s3cret@h:6379"}},
+	} {
+		_, err := getRedisShardConfigs(redis)
+		require.ErrorContains(t, err, "malformed")
+		require.NotContains(t, err.Error(), "s3cret")
+	}
 }
