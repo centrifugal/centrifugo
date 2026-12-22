@@ -28,7 +28,7 @@ func CheckToken() *cobra.Command {
 }
 
 func checkToken(cmd *cobra.Command, checkTokenConfigFile string, args []string) {
-	cfg, _, err := config.GetConfig(cmd, checkTokenConfigFile)
+	cfg, _, err := getServerConfig(cmd, checkTokenConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)

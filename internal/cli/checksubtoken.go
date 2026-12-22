@@ -28,7 +28,7 @@ func CheckSubToken() *cobra.Command {
 }
 
 func checkSubToken(cmd *cobra.Command, checkSubTokenConfigFile string, args []string) {
-	cfg, _, err := config.GetConfig(cmd, checkSubTokenConfigFile)
+	cfg, _, err := getServerConfig(cmd, checkSubTokenConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)

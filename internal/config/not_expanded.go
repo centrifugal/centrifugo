@@ -2,8 +2,12 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
+
+	"github.com/centrifugal/centrifugo/v6/internal/config/envconfig"
+	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 )
 
 var (
@@ -42,6 +46,33 @@ func notExpandedWarnings(settings map[string]any) []string {
 	for _, path := range slices.Compact(paths) {
 		warnings = append(warnings, fmt.Sprintf("option %q looks like a reference to an environment variable, but it is not replaced: "+
 			"only ${CENTRIFUGO_VAR_XXX} is supported", path))
+	}
+	return warnings
+}
+
+// notExpandedEnvWarnings is notExpandedWarnings for options set with their own
+// environment variables, such as CENTRIFUGO_ADMIN_PASSWORD. References are
+// replaced only in maps there. Options set with flags don't use variables.
+func notExpandedEnvWarnings(knownEnvVars map[string]envconfig.VarInfo, flagsSet []string) []string {
+	var keys []string
+	for key, info := range knownEnvVars {
+		if slices.Contains(flagsSet, info.NestedKey) {
+			continue
+		}
+		value := os.Getenv(key)
+		switch info.Field.Interface().(type) {
+		case configtypes.MapStringString, configtypes.StringKeyValues:
+			value = envVarReferenceRegex.ReplaceAllString(value, "")
+		}
+		if notExpandedRegex.MatchString(value) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	warnings := make([]string, 0, len(keys))
+	for _, key := range keys {
+		warnings = append(warnings, fmt.Sprintf("value of environment variable %q looks like it has a reference to another environment variable, "+
+			"but it is not replaced: ${CENTRIFUGO_VAR_XXX} is supported in the configuration file and in maps", key))
 	}
 	return warnings
 }

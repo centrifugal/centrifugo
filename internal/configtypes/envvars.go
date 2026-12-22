@@ -24,9 +24,18 @@ func envVarNotFoundError(name string) error {
 	return fmt.Errorf("environment variable %q not found", name)
 }
 
-// expandString replaces ${CENTRIFUGO_VAR_XXX} in s with values of environment
-// variables. All of them must exist.
-func expandString(s string, allowEmpty bool) (string, error) {
+// ExpandFunc handles references to environment variables in s. An empty variable
+// is an error unless allowEmpty.
+type ExpandFunc func(s string, allowEmpty bool) (string, error)
+
+// KeepEnvVars is an ExpandFunc which leaves references as they are.
+func KeepEnvVars(s string, _ bool) (string, error) {
+	return s, nil
+}
+
+// ExpandEnvVars is an ExpandFunc which replaces ${CENTRIFUGO_VAR_XXX} in s with
+// values of environment variables. All of them must exist.
+func ExpandEnvVars(s string, allowEmpty bool) (string, error) {
 	for _, match := range customEnvVarRegex.FindAllStringSubmatch(s, -1) {
 		value, ok := os.LookupEnv(match[1])
 		if !ok {
@@ -41,9 +50,9 @@ func expandString(s string, allowEmpty bool) (string, error) {
 	}), nil
 }
 
-func expandEnvVars(m map[string]string) error {
+func expandEnvVars(m map[string]string, expand ExpandFunc) error {
 	for key, val := range m {
-		expanded, err := expandString(val, true)
+		expanded, err := expand(val, true)
 		if err != nil {
 			return err
 		}
@@ -60,13 +69,13 @@ type expandedString string
 // options. An empty variable is an error: the option is a secret most likely,
 // and an empty one may turn a check off. Options of other types are not
 // expanded, errors about their values could show a secret.
-func StringEnvVarsHookFunc() mapstructure.DecodeHookFunc {
+func StringEnvVarsHookFunc(expand ExpandFunc) mapstructure.DecodeHookFunc {
 	return func(f reflect.Type, t reflect.Type, data any) (any, error) {
 		s, ok := data.(string)
 		if !ok || t.Kind() != reflect.String {
 			return data, nil
 		}
-		return expandString(s, false)
+		return expand(s, false)
 	}
 }
 

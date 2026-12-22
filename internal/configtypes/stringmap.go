@@ -17,7 +17,7 @@ func (s *MapStringString) Decode(value string) error {
 		return err
 	}
 
-	err = expandEnvVars(m)
+	err = expandEnvVars(m, ExpandEnvVars)
 	if err != nil {
 		return err
 	}
@@ -26,7 +26,7 @@ func (s *MapStringString) Decode(value string) error {
 	return nil
 }
 
-func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
+func StringToMapStringStringHookFunc(expand ExpandFunc) mapstructure.DecodeHookFunc {
 	return func(f reflect.Type, t reflect.Type, data any) (any, error) {
 		if t != reflect.TypeOf(MapStringString{}) {
 			return data, nil
@@ -44,7 +44,7 @@ func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
 				}
 				m[key] = strValue
 			}
-			if err := expandEnvVars(m); err != nil {
+			if err := expandEnvVars(m, expand); err != nil {
 				return nil, err
 			}
 			return MapStringString(m), nil
@@ -74,7 +74,7 @@ func StringToMapStringStringHookFunc() mapstructure.DecodeHookFunc {
 
 				m[keyI] = valI
 			}
-			if err := expandEnvVars(m); err != nil {
+			if err := expandEnvVars(m, expand); err != nil {
 				return nil, err
 			}
 			return MapStringString(m), nil

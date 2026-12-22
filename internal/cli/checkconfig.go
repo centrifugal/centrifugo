@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/centrifugal/centrifugo/v6/internal/config"
-
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +25,7 @@ func CheckConfig() *cobra.Command {
 }
 
 func checkConfig(cmd *cobra.Command, checkConfigFile string, strict bool) {
-	cfg, cfgMeta, err := config.GetConfig(cmd, checkConfigFile)
+	cfg, cfgMeta, err := getServerConfig(cmd, checkConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)

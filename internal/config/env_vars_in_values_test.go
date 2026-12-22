@@ -85,6 +85,13 @@ func TestEnvVarsInValuesAndDirectVariable(t *testing.T) {
 	require.Equal(t, "${CENTRIFUGO_VAR_SECRET}", cfg.Admin.Password, "only values of the file are expanded")
 }
 
+// Variables the file refers to must be set even when the option is overridden.
+func TestMissingEnvVarOfOverriddenOption(t *testing.T) {
+	t.Setenv("CENTRIFUGO_ADMIN_PASSWORD", "direct")
+	_, _, err := GetConfig(nil, writeConfig(t, "config.json", `{"admin":{"password":"${CENTRIFUGO_VAR_MISSING}"}}`))
+	require.ErrorContains(t, err, `"CENTRIFUGO_VAR_MISSING" not found`)
+}
+
 func TestEnvVarsInValuesErrors(t *testing.T) {
 	t.Setenv("CENTRIFUGO_VAR_EMPTY", "")
 	t.Setenv("CENTRIFUGO_VAR_SECRET", "s3cret")
@@ -133,7 +140,32 @@ func TestMistypedReferencesWarn(t *testing.T) {
 
 func TestGetBaseConfigKeepsReferences(t *testing.T) {
 	t.Setenv("CENTRIFUGO_VAR_SECRET", "s3cret")
-	cfg, _, err := GetBaseConfig(writeConfig(t, "config.json", `{"admin":{"password":"${CENTRIFUGO_VAR_SECRET}"}}`))
+	cfg, _, err := GetBaseConfig(writeConfig(t, "config.json", `{
+  "admin": {"password": "${CENTRIFUGO_VAR_SECRET}", "secret": "${CENTRIFUGO_VAR_MISSING}"},
+  "proxies": [
+    {"name": "a", "http": {"static_headers": {"x": "Bearer ${CENTRIFUGO_VAR_SECRET}"}}},
+    {"name": "b", "http": {"static_headers": [{"key": "x", "value": "${CENTRIFUGO_VAR_MISSING}"}]}}
+  ]
+}`))
 	require.NoError(t, err)
 	require.Equal(t, "${CENTRIFUGO_VAR_SECRET}", cfg.Admin.Password)
+	require.Equal(t, "${CENTRIFUGO_VAR_MISSING}", cfg.Admin.Secret)
+	require.EqualValues(t, map[string]string{"x": "Bearer ${CENTRIFUGO_VAR_SECRET}"}, cfg.Proxies[0].HTTP.StaticHeaders)
+	require.EqualValues(t, map[string]string{"x": "${CENTRIFUGO_VAR_MISSING}"}, cfg.Proxies[1].HTTP.StaticHeaders)
+}
+
+func TestReferencesInDirectVariablesWarn(t *testing.T) {
+	t.Setenv("CENTRIFUGO_VAR_SECRET", "s3cret")
+	t.Setenv("CENTRIFUGO_ADMIN_PASSWORD", "${CENTRIFUGO_VAR_SECRET}")
+	t.Setenv("CENTRIFUGO_HTTP_API_KEY", "$(CENTRIFUGO_VAR_SECRET)")
+	t.Setenv("CENTRIFUGO_ADMIN_SECRET", "a$b{c}$1")
+	t.Setenv("CENTRIFUGO_PROXIES_P_HTTP_STATIC_HEADERS", `{"x":"${CENTRIFUGO_VAR_SECRET}"}`)
+	t.Setenv("CENTRIFUGO_PROXIES_Q_HTTP_STATIC_HEADERS", `{"x":"${CENTRIFUGO_VR_SECRET}"}`)
+	cfg, meta, err := GetConfig(nil, writeConfig(t, "config.json", `{"proxies":[{"name":"p"},{"name":"q"}]}`))
+	require.NoError(t, err)
+	require.EqualValues(t, map[string]string{"x": "s3cret"}, cfg.Proxies[0].HTTP.StaticHeaders)
+	require.Len(t, meta.Warnings, 3)
+	require.Contains(t, meta.Warnings[0], `"CENTRIFUGO_ADMIN_PASSWORD"`)
+	require.Contains(t, meta.Warnings[1], `"CENTRIFUGO_HTTP_API_KEY"`)
+	require.Contains(t, meta.Warnings[2], `"CENTRIFUGO_PROXIES_Q_HTTP_STATIC_HEADERS"`)
 }

@@ -51,7 +51,7 @@ func defaultConfig(configFile string, baseFile string, dryRun bool) {
 		fmt.Printf("error: %v\n", err)
 		os.Exit(1)
 	}
-	if err = conf.Validate(); err != nil {
+	if err = validateBaseConfig(baseFile); err != nil {
 		fmt.Printf("error: %v\n", err)
 		os.Exit(1)
 	}

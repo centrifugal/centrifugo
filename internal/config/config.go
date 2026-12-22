@@ -175,25 +175,24 @@ func DefineFlags(rootCmd *cobra.Command) {
 }
 
 func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
-	return readConfig(cmd, configFile, configtypes.StringEnvVarsHookFunc())
+	return readConfig(cmd, configFile, configtypes.ExpandEnvVars)
 }
 
-// GetBaseConfig is GetConfig for a config which is going to be printed: string
-// options keep references to environment variables instead of their values.
+// GetBaseConfig is GetConfig for a config which is going to be printed: options
+// keep references to environment variables instead of their values. So it can't
+// be validated, use the result of GetConfig for that.
 func GetBaseConfig(configFile string) (Config, Meta, error) {
-	return readConfig(nil, configFile, func(_ reflect.Type, _ reflect.Type, data any) (any, error) {
-		return data, nil
-	})
+	return readConfig(nil, configFile, configtypes.KeepEnvVars)
 }
 
-func readConfig(cmd *cobra.Command, configFile string, stringHook mapstructure.DecodeHookFunc) (Config, Meta, error) {
+func readConfig(cmd *cobra.Command, configFile string, expand configtypes.ExpandFunc) (Config, Meta, error) {
 	v := viper.NewWithOptions(viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
-		stringHook, // First: the next ones get the value.
+		configtypes.StringEnvVarsHookFunc(expand), // First: the next ones get the value.
 		mapstructure.StringToTimeDurationHookFunc(),
 		configtypes.StringToDurationHookFunc(),
 		configtypes.StringToPEMDataHookFunc(),
-		configtypes.StringToMapStringStringHookFunc(),
-		configtypes.StringToStringKeyValuesHookFunc(),
+		configtypes.StringToMapStringStringHookFunc(expand),
+		configtypes.StringToStringKeyValuesHookFunc(expand),
 		configtypes.ExpandedMapHookFunc(),
 	)))
 
@@ -304,6 +303,7 @@ func readConfig(cmd *cobra.Command, configFile string, stringHook mapstructure.D
 	meta.Warnings = append(meta.Warnings, userLimitedChannelWarnings(cfg)...)
 
 	meta.Warnings = append(meta.Warnings, notExpandedWarnings(v.AllSettings())...)
+	meta.Warnings = append(meta.Warnings, notExpandedEnvWarnings(knownEnvVars, flagsSet)...)
 
 	return cfg, meta, nil
 }

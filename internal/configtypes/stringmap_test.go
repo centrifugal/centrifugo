@@ -166,7 +166,7 @@ func TestMapStringString_Decode(t *testing.T) {
 }
 
 func TestStringToMapStringStringHookFunc_WrongTypes(t *testing.T) {
-	hook := StringToMapStringStringHookFunc().(func(
+	hook := StringToMapStringStringHookFunc(ExpandEnvVars).(func(
 		f reflect.Type,
 		t reflect.Type,
 		data interface{},
@@ -239,7 +239,7 @@ func TestStringToMapStringStringHookFunc(t *testing.T) {
 		},
 	}
 
-	hook := StringToMapStringStringHookFunc().(func(
+	hook := StringToMapStringStringHookFunc(ExpandEnvVars).(func(
 		f reflect.Type,
 		t reflect.Type,
 		data interface{},

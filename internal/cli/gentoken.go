@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/centrifugal/centrifugo/v6/internal/config"
 	"github.com/centrifugal/centrifugo/v6/internal/confighelpers"
 	"github.com/centrifugal/centrifugo/v6/internal/jwtverify"
 
@@ -37,7 +36,7 @@ func GenToken() *cobra.Command {
 }
 
 func genToken(cmd *cobra.Command, genTokenConfigFile string, genTokenUser string, genTokenTTL int64, genTokenQuiet bool) {
-	cfg, _, err := config.GetConfig(cmd, genTokenConfigFile)
+	cfg, _, err := getServerConfig(cmd, genTokenConfigFile)
 	if err != nil {
 		fmt.Printf("error getting config: %v\n", err)
 		os.Exit(1)
