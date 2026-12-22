@@ -1,12 +1,14 @@
 package configredact
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/config"
+	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 )
 
 func TestMaskSecret(t *testing.T) {
@@ -527,6 +529,37 @@ func TestValue(t *testing.T) {
 	for _, c := range cases {
 		if got := Value(c.s, c.expose, c.opts); got != c.want {
 			t.Errorf("Value(%q, %q, %+v) = %q, want %q", c.s, c.expose, c.opts, got, c.want)
+		}
+	}
+}
+
+// A certificate option works with the key in the same PEM, which must not show.
+func TestPrivateKeyInExposedOption(t *testing.T) {
+	const cert = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+	const key = "-----BEGIN EC PRIVATE KEY-----\nS3CR3TS3CR3T\n-----END EC PRIVATE KEY-----\n"
+	encode := base64.StdEncoding.EncodeToString
+	for value, shown := range map[string]bool{
+		cert: true, encode([]byte(cert)): true, "/etc/tls/cert.pem": true,
+		cert + key: false, encode([]byte(cert + key)): false,
+	} {
+		eff := config.DefaultConfig()
+		eff.HTTP.TLS.CertPem = configtypes.PEMData(value)
+		eff.HTTP.TLS.ServerCAPem = configtypes.PEMData(value)
+		for _, opts := range []Options{{}, {Peek: true}} {
+			data, err := json.Marshal(Build(eff, config.DefaultConfig(), opts))
+			if err != nil {
+				t.Fatal(err)
+			}
+			quoted, _ := json.Marshal(value)
+			if got := strings.Contains(string(data), string(quoted)); got != shown {
+				t.Errorf("%q: shown %v, want %v", value, got, shown)
+			}
+			if strings.Contains(string(data), "S3CR3T") {
+				t.Errorf("%q: the key is shown with %+v", value, opts)
+			}
+		}
+		if got := Value(value, "full", Options{}); (got == value) != shown {
+			t.Errorf("Value(%q) = %q", value, got)
 		}
 	}
 }

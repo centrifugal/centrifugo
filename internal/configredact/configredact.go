@@ -22,6 +22,8 @@
 package configredact
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -47,6 +49,8 @@ const (
 	exposeFull = "full"
 	exposeURL  = "url"
 	exposeHide = "-"
+	// Any other value of the tag is as good: a value is a secret by default.
+	exposeSecret = "secret"
 )
 
 // Doc carries user-facing documentation for a field (from the `doc`/`default`
@@ -105,7 +109,7 @@ func Value(s, expose string, opts Options) string {
 	if s == "" {
 		return ""
 	}
-	switch expose {
+	switch expose = exposeFor(s, expose); expose {
 	case exposeFull:
 		return s
 	case exposeURL:
@@ -118,6 +122,23 @@ func Value(s, expose string, opts Options) string {
 		return maskSecret(s)
 	}
 	return maskFull
+}
+
+// exposeFor returns the policy for a value of an option tagged with expose. A
+// certificate option takes PEM content too, and works with the private key in
+// the same PEM: such a value is a secret.
+func exposeFor(s, expose string) string {
+	if expose != exposeFull {
+		return expose
+	}
+	const privateKey = "PRIVATE KEY"
+	if strings.Contains(s, privateKey) {
+		return exposeSecret
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(s); err == nil && bytes.Contains(decoded, []byte(privateKey)) {
+		return exposeSecret
+	}
+	return expose
 }
 
 func maskSecret(s string) string {
@@ -315,6 +336,7 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 func stringNode(opts Options, key, expose, defaultTag string, val, def reflect.Value) Node {
 	s := val.String()
 	ov := overridden(val, def, defaultTag)
+	expose = exposeFor(s, expose)
 	if expose == exposeFull {
 		return Node{Key: key, Kind: "string", Value: s, Overridden: ov}
 	}

@@ -637,7 +637,7 @@ type Admin struct {
 	// WebProxyAddress is an address for proxying to the running admin web application app.
 	// So it's possible to run web app in dev mode and point Centrifugo to its address for
 	// development purposes.
-	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"full" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
+	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"url" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
 	// External is a flag to run admin interface on external port.
 	External bool `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
 }
