@@ -531,6 +531,19 @@ func TestValue(t *testing.T) {
 	}
 }
 
+// A field which is not an option is not shown, also when it is embedded.
+func TestBuildSkipsEmbeddedNonOptions(t *testing.T) {
+	type Compiled struct{ Program *int }
+	type options struct {
+		*Compiled `json:"-"`
+		Name      string `json:"name" expose:"full"`
+	}
+	got := Build(options{Compiled: &Compiled{}, Name: "a"}, options{}, Options{}).Fields
+	if len(got) != 1 || got[0].Key != "name" {
+		t.Fatalf("unexpected fields: %+v", got)
+	}
+}
+
 // TestBuildRealConfig runs the walker over the full Centrifugo config with
 // secrets set and checks that none of them appears in the output.
 func TestBuildRealConfig(t *testing.T) {

@@ -4,8 +4,9 @@
 //
 // Policy:
 //   - Only string-kind leaves are governed. Non-strings are always shown.
-//   - A string is a SECRET by default (safe-by-default); the `expose` struct
-//     tag opts specific fields into being shown: `expose:"full"` (shown as-is)
+//   - A string is a SECRET by default (safe-by-default), but each has to say what
+//     it is: `expose:"secret"`. The `expose` struct tag opts specific fields into
+//     being shown: `expose:"full"` (shown as-is)
 //     or `expose:"url"` (URL/DSN with credentials masked). `expose:"-"` hides
 //     the field from the tree entirely.
 //   - Secrets reveal presence (set/empty) only. With Options.Peek they also
@@ -419,16 +420,16 @@ func structChildren(opts Options, val, def reflect.Value, path string) []Node {
 		if def.IsValid() && def.Kind() == reflect.Struct {
 			fd = def.Field(i)
 		}
+		key := configtypes.JSONKey(f)
+		if key == "-" { // Not an option, also when embedded.
+			continue
+		}
 		if configtypes.IsSquash(f) { // flatten embedded/squashed structs (ChannelOptions, …)
 			out = append(out, structChildren(opts, fv, fd, path)...)
 			continue
 		}
 		expose := f.Tag.Get("expose")
 		if expose == exposeHide {
-			continue
-		}
-		key := configtypes.JSONKey(f)
-		if key == "-" {
 			continue
 		}
 		childPath := joinEnvPath(path, key)

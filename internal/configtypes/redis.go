@@ -17,7 +17,7 @@ type Redis struct {
 	// User is a Redis user.
 	User string `mapstructure:"user" json:"user" envconfig:"user" yaml:"user" toml:"user" expose:"full" doc:"Redis user for authentication (Redis ACL)."`
 	// Password is a Redis password.
-	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" doc:"Redis password for authentication."`
+	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" expose:"secret" doc:"Redis password for authentication."`
 	// ClientName allows changing a Redis client name used when connecting.
 	ClientName string `mapstructure:"client_name" json:"client_name" envconfig:"client_name" yaml:"client_name" toml:"client_name" expose:"full" doc:"Client name Centrifugo presents when connecting to Redis."`
 	// ForceResp2 forces use of Redis Resp2 protocol for communication.
@@ -35,7 +35,7 @@ type Redis struct {
 	// SentinelUser is a Redis Sentinel user.
 	SentinelUser string `mapstructure:"sentinel_user" json:"sentinel_user" envconfig:"sentinel_user" yaml:"sentinel_user" toml:"sentinel_user" expose:"full" doc:"User for authenticating with Redis Sentinel."`
 	// SentinelPassword is a Redis Sentinel password.
-	SentinelPassword string `mapstructure:"sentinel_password" json:"sentinel_password" envconfig:"sentinel_password" yaml:"sentinel_password" toml:"sentinel_password" doc:"Password for authenticating with Redis Sentinel."`
+	SentinelPassword string `mapstructure:"sentinel_password" json:"sentinel_password" envconfig:"sentinel_password" yaml:"sentinel_password" toml:"sentinel_password" expose:"secret" doc:"Password for authenticating with Redis Sentinel."`
 	// SentinelMasterName is a Redis master name in Sentinel setup.
 	SentinelMasterName string `mapstructure:"sentinel_master_name" json:"sentinel_master_name" envconfig:"sentinel_master_name" yaml:"sentinel_master_name" toml:"sentinel_master_name" expose:"full" doc:"Name of the Redis master to discover via Sentinel. Required when using Sentinel."`
 	// SentinelClientName is a Redis Sentinel client name used when connecting.
