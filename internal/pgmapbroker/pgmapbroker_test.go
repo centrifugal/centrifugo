@@ -1863,7 +1863,11 @@ func TestPostgresMapBroker_EnsureSchema_UnderMigrationLock(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- broker.EnsureSchema(ctx) }()
 	require.Never(t, func() bool { return len(done) > 0 }, 300*time.Millisecond, 20*time.Millisecond)
-	_, isFresh, err := pgschema.ReadSchemaVersion(ctx, broker.pool, broker.names.schemaVersion)
+	// Bounded: a lock taking the pool's only connection must fail the test,
+	// not hang it.
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, isFresh, err := pgschema.ReadSchemaVersion(readCtx, broker.pool, broker.names.schemaVersion)
 	require.NoError(t, err)
 	require.True(t, isFresh, "schema created while another node holds the migration lock")
 
