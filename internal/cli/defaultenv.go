@@ -33,7 +33,7 @@ func DefaultEnv() *cobra.Command {
 }
 
 func defaultEnv(baseFile string, baseNonZeroOnly bool) {
-	conf, meta, err := config.GetConfig(nil, baseFile)
+	conf, meta, err := config.GetBaseConfig(baseFile)
 	if err != nil {
 		fmt.Printf("error: %v\n", err)
 		os.Exit(1)

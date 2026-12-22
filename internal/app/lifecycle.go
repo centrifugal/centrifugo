@@ -380,7 +380,7 @@ func (a *App) reload() {
 }
 
 func (a *App) reloadFromFile() error {
-	newCfg, _, err := config.GetConfig(a.cmd, a.configFile)
+	newCfg, newCfgMeta, err := config.GetConfig(a.cmd, a.configFile)
 	if err != nil {
 		log.Err(err).Msg("error reading config")
 		return err
@@ -388,6 +388,9 @@ func (a *App) reloadFromFile() error {
 	if err = newCfg.Validate(); err != nil {
 		log.Error().Msgf("error validating config: %v", err)
 		return err
+	}
+	for _, msg := range newCfgMeta.Warnings {
+		log.Warn().Msg(msg)
 	}
 	if err = reloadConfig(newCfg, a.container, a.proxyMap, a.tokenVerifier, a.subTokenVerifier); err != nil {
 		log.Error().Msgf("error reloading: %v", err)

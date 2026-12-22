@@ -175,12 +175,26 @@ func DefineFlags(rootCmd *cobra.Command) {
 }
 
 func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
+	return readConfig(cmd, configFile, configtypes.StringEnvVarsHookFunc())
+}
+
+// GetBaseConfig is GetConfig for a config which is going to be printed: string
+// options keep references to environment variables instead of their values.
+func GetBaseConfig(configFile string) (Config, Meta, error) {
+	return readConfig(nil, configFile, func(_ reflect.Type, _ reflect.Type, data any) (any, error) {
+		return data, nil
+	})
+}
+
+func readConfig(cmd *cobra.Command, configFile string, stringHook mapstructure.DecodeHookFunc) (Config, Meta, error) {
 	v := viper.NewWithOptions(viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
+		stringHook, // First: the next ones get the value.
 		mapstructure.StringToTimeDurationHookFunc(),
 		configtypes.StringToDurationHookFunc(),
 		configtypes.StringToPEMDataHookFunc(),
 		configtypes.StringToMapStringStringHookFunc(),
 		configtypes.StringToStringKeyValuesHookFunc(),
+		configtypes.ExpandedMapHookFunc(),
 	)))
 
 	if cmd != nil {
@@ -288,6 +302,8 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 		meta.Warnings = append(meta.Warnings, w)
 	}
 	meta.Warnings = append(meta.Warnings, userLimitedChannelWarnings(cfg)...)
+
+	meta.Warnings = append(meta.Warnings, notExpandedWarnings(v.AllSettings())...)
 
 	return cfg, meta, nil
 }
@@ -409,7 +425,7 @@ func checkEnvironmentVars(knownEnvVars map[string]envconfig.VarInfo) []string {
 			if isKubernetesEnvVar(envKey) {
 				continue
 			}
-			// Centrifugo can extrapolate ${CENTRIFUGO_VAR_XXX} from env inside MapStringString type.
+			// Centrifugo can extrapolate ${CENTRIFUGO_VAR_XXX} from env inside values of string options.
 			if isCustomEnvVar(envKey) {
 				continue
 			}

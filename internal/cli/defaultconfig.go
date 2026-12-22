@@ -46,7 +46,7 @@ func defaultConfig(configFile string, baseFile string, dryRun bool) {
 			os.Exit(1)
 		}
 	}
-	conf, _, err := config.GetConfig(nil, baseFile)
+	conf, _, err := config.GetBaseConfig(baseFile)
 	if err != nil {
 		fmt.Printf("error: %v\n", err)
 		os.Exit(1)

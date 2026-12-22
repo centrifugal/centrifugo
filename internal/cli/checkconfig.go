@@ -41,6 +41,9 @@ func checkConfig(cmd *cobra.Command, checkConfigFile string, strict bool) {
 		fmt.Printf("error validating config: %s\n", err)
 		os.Exit(1)
 	}
+	for _, msg := range cfgMeta.Warnings {
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %s\n", msg)
+	}
 	if strict && len(cfgMeta.UnknownKeys) > 0 {
 		fmt.Printf("unknown keys in config: %v\n", strings.Join(cfgMeta.UnknownKeys, ", "))
 		os.Exit(1)
