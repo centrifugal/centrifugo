@@ -104,8 +104,10 @@ BEGIN
     -- from the dead epoch would be returned by ReadState/Stats with stale
     -- key_offset values until expire_keys catches up. Mirrors the Redis
     -- broker's `if top_offset == 1 then del stream_key` safety net.
-    INSERT INTO __PREFIX__meta AS m (channel, top_offset, epoch, updated_at)
-    VALUES (p_channel, 0, substr(md5(random()::text || random()::text), 1, 8), NOW())
+    -- With the TTL at once: the publication may be suppressed below, the meta must
+    -- not stay forever then.
+    INSERT INTO __PREFIX__meta AS m (channel, top_offset, epoch, expires_at, updated_at)
+    VALUES (p_channel, 0, substr(md5(random()::text || random()::text), 1, 8), NOW() + p_meta_ttl, NOW())
     ON CONFLICT (channel) DO UPDATE
         SET updated_at = m.updated_at
     RETURNING m.top_offset, m.epoch, (xmax = 0) INTO v_offset, v_epoch, v_meta_inserted;

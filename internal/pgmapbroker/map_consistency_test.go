@@ -269,3 +269,36 @@ func TestPostgresMapBroker_Migration4(t *testing.T) {
 		"ch", "k", nil, nil, nil, nil, nil, nil, nil, 2).Scan(&suppressed))
 	require.False(t, suppressed)
 }
+
+// A publication which creates the meta of a channel and is suppressed must not leave
+// the meta without an expiration.
+func TestPostgresMapBroker_SuppressedCreatesExpiringMeta(t *testing.T) {
+	t.Parallel()
+	e := newConsistencyBroker(t, false, &testBrokerEventHandler{})
+	ctx := context.Background()
+	position := &centrifuge.StreamPosition{Offset: 1, Epoch: "other"}
+	for name, do := range map[string]func(ch string) (centrifuge.MapUpdateResult, error){
+		"publish if exists": func(ch string) (centrifuge.MapUpdateResult, error) {
+			return e.Publish(ctx, ch, "k", centrifuge.MapPublishOptions{Data: []byte(`1`), KeyMode: centrifuge.KeyModeIfExists})
+		},
+		"publish with position": func(ch string) (centrifuge.MapUpdateResult, error) {
+			return e.Publish(ctx, ch, "k", centrifuge.MapPublishOptions{Data: []byte(`1`), ExpectedPosition: position})
+		},
+		"removal": func(ch string) (centrifuge.MapUpdateResult, error) {
+			return e.Remove(ctx, ch, "k", centrifuge.MapRemoveOptions{})
+		},
+		"removal with version": func(ch string) (centrifuge.MapUpdateResult, error) {
+			return e.Remove(ctx, ch, "k", centrifuge.MapRemoveOptions{Version: 2})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := do(name)
+			require.NoError(t, err)
+			require.True(t, res.Suppressed)
+			var permanent int
+			require.NoError(t, e.pool.QueryRow(ctx, fmt.Sprintf(
+				`SELECT COUNT(*) FROM %s WHERE channel = $1 AND expires_at IS NULL`, e.names.meta), name).Scan(&permanent))
+			require.Zero(t, permanent)
+		})
+	}
+}
