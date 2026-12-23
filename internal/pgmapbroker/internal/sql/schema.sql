@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS __PREFIX__stream (
     chan_info        __DATA_TYPE__,
     removed         BOOLEAN DEFAULT FALSE,
     prev_data       __DATA_TYPE__,
+    -- tags of the entry this publication replaces, '{}' if it had none. NULL when
+    -- they are the same as tags, or there was no entry.
+    prev_tags       JSONB,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     shard_id        SMALLINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id, created_at)
@@ -109,6 +112,25 @@ CREATE TABLE IF NOT EXISTS __PREFIX__idempotency (
 CREATE INDEX IF NOT EXISTS __PREFIX__idempotency_expires_idx ON __PREFIX__idempotency (expires_at);
 
 -- ============================================================================
+-- Removed Versions Table
+-- ============================================================================
+
+-- The versions of removed keys: a publication which comes later with a version not
+-- higher is suppressed. Only for removals with a version. A row counts within its
+-- channel epoch, a key in the state table has none.
+CREATE TABLE IF NOT EXISTS __PREFIX__removed (
+    channel             TEXT NOT NULL,
+    key                 TEXT NOT NULL,
+    epoch               TEXT NOT NULL,
+    key_version         BIGINT NOT NULL,
+    key_version_epoch   TEXT,
+    expires_at          TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (channel, key)
+);
+
+CREATE INDEX IF NOT EXISTS __PREFIX__removed_expires_idx ON __PREFIX__removed (expires_at);
+
+-- ============================================================================
 -- Shard Lock Table
 -- ============================================================================
 
@@ -174,6 +196,10 @@ DECLARE
     v_idempotent_epoch TEXT;
     v_shard_id INTEGER;
     v_meta_inserted BOOLEAN;
+    v_key_found BOOLEAN;
+    v_removed_found BOOLEAN := FALSE;
+    v_current_tags JSONB;
+    v_previous_tags JSONB;
 BEGIN
     -- Validate: meta_ttl must outlive key_ttl. When keys are permanent
     -- (p_key_ttl IS NULL), meta must also be permanent (p_meta_ttl IS NULL).
@@ -241,12 +267,21 @@ BEGIN
     -- Dedup checks (idempotency, version) drop duplicates first; constraint checks
     -- (KeyMode, CAS) report meaningful intent failures last.
 
-    -- 3. Per-key version check (dedup)
-    IF p_key_version IS NOT NULL AND p_key IS NOT NULL AND p_key != '' THEN
-        SELECT sn.key_version, sn.key_version_epoch
+    -- 3. Per-key version check (dedup). The version is the one of the entry or, if
+    -- there is none, the one the key was removed with.
+    SELECT sn.key_version, sn.key_version_epoch, COALESCE(sn.tags, '{}'::jsonb)
+    INTO v_current_version, v_current_version_epoch, v_current_tags
+    FROM __PREFIX__state sn WHERE sn.channel = p_channel AND sn.key = p_key;
+    v_key_found := FOUND;
+    IF NOT v_key_found THEN
+        SELECT rm.key_version, rm.key_version_epoch
         INTO v_current_version, v_current_version_epoch
-        FROM __PREFIX__state sn WHERE sn.channel = p_channel AND sn.key = p_key;
-        IF FOUND AND v_current_version IS NOT NULL AND v_current_version > 0 THEN
+        FROM __PREFIX__removed rm
+        WHERE rm.channel = p_channel AND rm.key = p_key AND rm.epoch = v_epoch AND rm.expires_at > NOW();
+        v_removed_found := FOUND;
+    END IF;
+    IF p_key_version IS NOT NULL AND p_key IS NOT NULL AND p_key != '' THEN
+        IF v_current_version IS NOT NULL AND v_current_version > 0 THEN
             -- Empty p_key_version_epoch matches any stored epoch (matches the
             -- stream broker contract: "I don't care about epoch boundaries,
             -- just compare versions"). A non-empty value that differs resets
@@ -322,6 +357,21 @@ BEGIN
         FROM __PREFIX__state sn WHERE sn.channel = p_channel AND sn.key = p_key;
     END IF;
 
+    -- 6c. The tags of the replaced entry: subscribers whose tags filter matches only
+    -- them must drop the key.
+    IF v_key_found AND v_current_tags IS DISTINCT FROM COALESCE(p_tags, '{}'::jsonb) THEN
+        v_previous_tags := v_current_tags;
+    END IF;
+
+    -- 6d. The entry takes over the version its key was removed with.
+    IF v_removed_found THEN
+        DELETE FROM __PREFIX__removed WHERE channel = p_channel AND key = p_key;
+        IF p_key_version IS NULL THEN
+            p_key_version := v_current_version;
+            p_key_version_epoch := v_current_version_epoch;
+        END IF;
+    END IF;
+
     -- 7. Update snapshot
     INSERT INTO __PREFIX__state (
         channel, key, data, tags, client_id, user_id, conn_info, chan_info,
@@ -344,9 +394,9 @@ BEGIN
 
     -- 8. Insert into stream (include epoch, shard_id, and prev_data for delta)
     INSERT INTO __PREFIX__stream (
-        channel, channel_offset, epoch, key, data, tags, client_id, user_id, conn_info, chan_info, prev_data, shard_id
+        channel, channel_offset, epoch, key, data, tags, client_id, user_id, conn_info, chan_info, prev_data, prev_tags, shard_id
     ) VALUES (
-        p_channel, v_offset, v_epoch, p_key, p_data, p_tags, p_client_id, p_user_id, p_conn_info, p_chan_info, v_previous_data,
+        p_channel, v_offset, v_epoch, p_key, p_data, p_tags, p_client_id, p_user_id, p_conn_info, p_chan_info, v_previous_data, v_previous_tags,
         v_shard_id
     ) RETURNING __PREFIX__stream.id INTO v_id;
 
@@ -445,7 +495,9 @@ CREATE OR REPLACE FUNCTION __PREFIX__remove(
     p_idempotency_ttl INTERVAL DEFAULT NULL,
     p_client_id TEXT DEFAULT NULL,
     p_user_id TEXT DEFAULT NULL,
-    p_num_shards INTEGER DEFAULT NULL
+    p_num_shards INTEGER DEFAULT NULL,
+    p_key_version BIGINT DEFAULT NULL,
+    p_key_version_epoch TEXT DEFAULT NULL
 ) RETURNS TABLE(
     result_id BIGINT,
     channel_offset BIGINT,
@@ -465,6 +517,8 @@ DECLARE
     v_current_data __DATA_TYPE__;
     v_tags JSONB;
     v_idempotent_epoch TEXT;
+    v_current_version BIGINT;
+    v_current_version_epoch TEXT;
 BEGIN
     -- Auto-derive num_shards from shard_lock table when not provided.
     IF p_num_shards IS NULL THEN
@@ -490,7 +544,15 @@ BEGIN
     FROM __PREFIX__meta m WHERE m.channel = p_channel
     FOR UPDATE;
 
-    IF NOT FOUND THEN
+    IF NOT FOUND AND p_key_version IS NOT NULL AND p_expected_offset IS NULL THEN
+        -- The removal may come before the publication it is newer than: its version
+        -- needs a channel epoch, as in publish.
+        INSERT INTO __PREFIX__meta AS m (channel, top_offset, epoch, expires_at, updated_at)
+        VALUES (p_channel, 0, substr(md5(random()::text || random()::text), 1, 8), NOW() + p_meta_ttl, NOW())
+        ON CONFLICT (channel) DO UPDATE SET updated_at = m.updated_at
+        RETURNING m.top_offset, m.epoch INTO v_offset, v_epoch;
+        DELETE FROM __PREFIX__state WHERE channel = p_channel;
+    ELSIF NOT FOUND THEN
         RETURN QUERY SELECT NULL::BIGINT, 0::BIGINT, ''::TEXT, TRUE, 'key_not_found'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
         RETURN;
     END IF;
@@ -509,6 +571,23 @@ BEGIN
         END IF;
     END IF;
 
+    -- 2b. Version check: the entry, or its removal, may be newer. A removal with the
+    -- version of the entry removes it.
+    IF p_key_version IS NOT NULL THEN
+        SELECT sn.key_version, sn.key_version_epoch INTO v_current_version, v_current_version_epoch
+        FROM __PREFIX__state sn WHERE sn.channel = p_channel AND sn.key = p_key;
+        IF NOT FOUND THEN
+            SELECT rm.key_version, rm.key_version_epoch INTO v_current_version, v_current_version_epoch
+            FROM __PREFIX__removed rm
+            WHERE rm.channel = p_channel AND rm.key = p_key AND rm.epoch = v_epoch AND rm.expires_at > NOW();
+        END IF;
+        IF (p_key_version_epoch IS NULL OR p_key_version_epoch = '' OR p_key_version_epoch = v_current_version_epoch)
+           AND p_key_version < v_current_version THEN
+            RETURN QUERY SELECT NULL::BIGINT, v_offset, v_epoch, TRUE, 'version'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
+            RETURN;
+        END IF;
+    END IF;
+
     -- 3. CAS check (ExpectedPosition). Same epoch-aware compare as publish.
     IF p_expected_offset IS NOT NULL THEN
         SELECT key_offset, sn.data INTO v_current_offset, v_current_data
@@ -522,8 +601,19 @@ BEGIN
         END IF;
     END IF;
 
-    -- 4. Check if key exists (exclude expired entries — they are logically deleted)
-    SELECT EXISTS(SELECT 1 FROM __PREFIX__state WHERE channel = p_channel AND key = p_key AND (expires_at IS NULL OR expires_at > NOW())) INTO v_exists;
+    -- 3b. Keep the version for publications which come later.
+    IF p_key_version IS NOT NULL THEN
+        INSERT INTO __PREFIX__removed AS rm (channel, key, epoch, key_version, key_version_epoch, expires_at)
+        VALUES (p_channel, p_key, v_epoch, p_key_version, p_key_version_epoch, NOW() + INTERVAL '1 hour')
+        ON CONFLICT (channel, key) DO UPDATE SET
+            epoch = EXCLUDED.epoch, key_version = EXCLUDED.key_version,
+            key_version_epoch = EXCLUDED.key_version_epoch, expires_at = EXCLUDED.expires_at;
+    END IF;
+
+    -- 4. Check if key exists (exclude expired entries — they are logically deleted).
+    -- A removal with a version deletes those too, so that the entry's older version
+    -- doesn't stand before the one of the removal.
+    SELECT EXISTS(SELECT 1 FROM __PREFIX__state WHERE channel = p_channel AND key = p_key AND (expires_at IS NULL OR expires_at > NOW() OR p_key_version IS NOT NULL)) INTO v_exists;
     IF NOT v_exists THEN
         RETURN QUERY SELECT NULL::BIGINT, v_offset, v_epoch, TRUE, 'key_not_found'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
         RETURN;
@@ -576,7 +666,9 @@ CREATE OR REPLACE FUNCTION __PREFIX__remove_strict(
     p_idempotency_ttl INTERVAL DEFAULT NULL,
     p_client_id TEXT DEFAULT NULL,
     p_user_id TEXT DEFAULT NULL,
-    p_num_shards INTEGER DEFAULT NULL
+    p_num_shards INTEGER DEFAULT NULL,
+    p_key_version BIGINT DEFAULT NULL,
+    p_key_version_epoch TEXT DEFAULT NULL
 ) RETURNS TABLE(
     result_id BIGINT,
     channel_offset BIGINT,
@@ -588,10 +680,13 @@ BEGIN
     SELECT * INTO v_result FROM __PREFIX__remove(
         p_channel, p_key, p_meta_ttl,
         p_expected_offset, p_expected_epoch, p_idempotency_key, p_idempotency_ttl,
-        p_client_id, p_user_id, p_num_shards
+        p_client_id, p_user_id, p_num_shards, p_key_version, p_key_version_epoch
     );
 
-    IF v_result.suppressed THEN
+    IF v_result.suppressed AND v_result.suppress_reason = 'version' THEN
+        RAISE EXCEPTION '__PREFIX__remove: version conflict on %.%', p_channel, p_key
+            USING ERRCODE = 'serialization_failure';
+    ELSIF v_result.suppressed THEN
         RAISE EXCEPTION '__PREFIX__remove: key not found: %.%', p_channel, p_key
             USING ERRCODE = 'no_data_found';
     END IF;

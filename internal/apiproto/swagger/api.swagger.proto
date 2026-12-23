@@ -2348,6 +2348,14 @@ message MapRemoveRequest {
     // not applied again, and its result is suppressed with suppress_reason
     // "idempotency". Keys are kept for 5 minutes by default.
     string idempotency_key = 3;
+    // version is the per-key version of the removal: it is suppressed when the
+    // key's current version is higher, and publications with a version not
+    // higher than it which come later are suppressed, for an hour. Without it
+    // the removal forgets the key's version.
+    uint64 version = 4;
+    // version_epoch scopes version. A different epoch resets version
+    // comparison.
+    string version_epoch = 5;
 }
 
 // MapRemoveResponse is the response to a MapRemoveRequest.

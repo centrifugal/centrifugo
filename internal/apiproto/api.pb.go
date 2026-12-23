@@ -9903,8 +9903,16 @@ type MapRemoveRequest struct {
 	// not applied again, and its result is suppressed with suppress_reason
 	// "idempotency". Keys are kept for 5 minutes by default.
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// version is the per-key version of the removal: it is suppressed when the
+	// key's current version is higher, and publications with a version not
+	// higher than it which come later are suppressed, for an hour. Without it
+	// the removal forgets the key's version.
+	Version uint64 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
+	// version_epoch scopes version. A different epoch resets version
+	// comparison.
+	VersionEpoch  string `protobuf:"bytes,5,opt,name=version_epoch,json=versionEpoch,proto3" json:"version_epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MapRemoveRequest) Reset() {
@@ -9954,6 +9962,20 @@ func (x *MapRemoveRequest) GetKey() string {
 func (x *MapRemoveRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *MapRemoveRequest) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *MapRemoveRequest) GetVersionEpoch() string {
+	if x != nil {
+		return x.VersionEpoch
 	}
 	return ""
 }
@@ -11836,11 +11858,13 @@ const file_api_proto_rawDesc = "" +
 	"\n" +
 	"suppressed\x18\x03 \x01(\bR\n" +
 	"suppressed\x12'\n" +
-	"\x0fsuppress_reason\x18\x04 \x01(\tR\x0esuppressReason\"g\n" +
+	"\x0fsuppress_reason\x18\x04 \x01(\tR\x0esuppressReason\"\xa6\x01\n" +
 	"\x10MapRemoveRequest\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\x91\x01\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\x04R\aversion\x12#\n" +
+	"\rversion_epoch\x18\x05 \x01(\tR\fversionEpoch\"\x91\x01\n" +
 	"\x11MapRemoveResponse\x127\n" +
 	"\x05error\x18\x01 \x01(\v2!.centrifugal.centrifugo.api.ErrorR\x05error\x12C\n" +
 	"\x06result\x18\x02 \x01(\v2+.centrifugal.centrifugo.api.MapRemoveResultR\x06result\"\x88\x01\n" +

@@ -206,3 +206,14 @@ func pgRawJSONBMap(b []byte) map[string]string {
 	_ = json.Unmarshal(data, &m)
 	return m
 }
+
+// pgRawPrevTags reads the prev_tags column: nil when it is NULL, not nil otherwise.
+func pgRawPrevTags(b []byte) map[string]string {
+	if b == nil {
+		return nil
+	}
+	if tags := pgRawJSONBMap(b); tags != nil {
+		return tags
+	}
+	return map[string]string{}
+}

@@ -545,6 +545,12 @@ message MapRemoveResult {
   // idempotency_key makes the removal idempotent within the broker's
   // idempotency window.
   string idempotency_key = 3;
+  // version is the key's version at the removal: Centrifugo drops a removal
+  // older than the key's latest version, and publications not newer than the
+  // removal which come within an hour after it.
+  uint64 version = 4;
+  // version_epoch scopes version, for versions which may start over.
+  string version_epoch = 5;
 }
 
 // MapRemoveResponse answers a MapRemoveRequest with one of its fields: result
