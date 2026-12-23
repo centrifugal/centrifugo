@@ -157,6 +157,19 @@ func TestPostgresMapBroker_RemovedVersions(t *testing.T) {
 	require.NoError(t, e.Clear(ctx, ch, centrifuge.MapClearOptions{}))
 	require.Equal(t, none, publish("z", 1, ""))
 
+	// With an idempotency key which wasn't used yet.
+	res, err := e.Remove(ctx, ch, "no", centrifuge.MapRemoveOptions{Version: 1, IdempotencyKey: "no"})
+	require.NoError(t, err)
+	require.Equal(t, notFound, res.SuppressReason)
+	require.Equal(t, none, publish("y", 5, ""))
+	res, err = e.Remove(ctx, ch, "y", centrifuge.MapRemoveOptions{Version: 4, IdempotencyKey: "y"})
+	require.NoError(t, err)
+	require.Equal(t, stale, res.SuppressReason)
+	res, err = e.Remove(ctx, ch, "none", centrifuge.MapRemoveOptions{IdempotencyKey: "none"})
+	require.NoError(t, err)
+	require.Equal(t, notFound, res.SuppressReason)
+	require.Equal(t, none, publish("z", 9, ""))
+
 	_, err = e.pool.Exec(ctx, "SELECT * FROM "+e.names.remove+"_strict('ch', 'z', p_key_version => 0)")
 	require.ErrorContains(t, err, "version conflict")
 }
@@ -202,11 +215,45 @@ func TestPostgresMapBroker_Migration4(t *testing.T) {
 		}
 	}
 	require.NotEqual(t, fresh, describe())
+
+	// A role of an application which publishes with SQL, in this schema only.
+	role := fmt.Sprintf("app_%d", time.Now().UnixNano())
+	var schema string
+	require.NoError(t, e.pool.QueryRow(ctx, "SELECT current_schema()").Scan(&schema))
+	p := e.names
+	old := "(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER)"
+	for _, q := range []string{
+		"CREATE ROLE " + role, "GRANT USAGE ON SCHEMA " + schema + " TO " + role,
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON " + strings.Join([]string{p.stream, p.state, p.meta, p.idempotency, p.shardLock}, ", ") + " TO " + role,
+		"GRANT USAGE ON ALL SEQUENCES IN SCHEMA " + schema + " TO " + role,
+		"REVOKE ALL ON FUNCTION " + p.remove + old + " FROM PUBLIC", "GRANT EXECUTE ON FUNCTION " + p.remove + old + " TO " + role,
+	} {
+		_, err := e.pool.Exec(ctx, q)
+		require.NoError(t, err, q)
+	}
+	t.Cleanup(func() { _, _ = e.pool.Exec(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role) })
+	asRole := func(q string) {
+		t.Helper()
+		tx, err := e.pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+role)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, q)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+	}
+	asRole("SELECT * FROM " + p.publish + "('app', 'k', 'x')")
 	_, err := e.pool.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', 'k', 'x', '{\"a\":\"1\"}'::jsonb)")
 	require.NoError(t, err)
 
 	require.NoError(t, e.EnsureSchema(ctx))
 	require.Equal(t, fresh, describe())
+	asRole("SELECT * FROM " + p.publish + "('app', 'k2', 'x')")
+	asRole("SELECT * FROM " + p.remove + "('app', 'k', p_key_version => 5)")
+	var public bool
+	require.NoError(t, e.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_proc, aclexplode(proacl) a WHERE oid = $1::regproc AND a.grantee = 0)", p.remove).Scan(&public))
+	require.False(t, public, "not granted to all")
 
 	_, err = e.Publish(ctx, "ch", "k", centrifuge.MapPublishOptions{Data: []byte("y")})
 	require.NoError(t, err)

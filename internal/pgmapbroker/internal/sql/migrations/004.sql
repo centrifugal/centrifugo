@@ -284,11 +284,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- The new parameters are the last ones and have defaults: calls of nodes which still
--- run the previous version work. Without DROP there would be two functions, and
--- those calls would be ambiguous.
-DROP FUNCTION IF EXISTS __PREFIX__remove_strict(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER);
-DROP FUNCTION IF EXISTS __PREFIX__remove(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER);
-
+-- run the previous version work. The previous functions are dropped below, as with
+-- both those calls would be ambiguous.
 CREATE OR REPLACE FUNCTION __PREFIX__remove(
     p_channel TEXT,
     p_key TEXT,
@@ -365,12 +362,12 @@ BEGIN
     -- (stored in the idempotency row), not the live meta epoch — see publish
     -- for the same rationale.
     IF p_idempotency_key IS NOT NULL THEN
-        SELECT result_offset, result_epoch INTO v_offset, v_idempotent_epoch
+        SELECT result_offset, result_epoch INTO v_current_offset, v_idempotent_epoch
         FROM __PREFIX__idempotency
         WHERE channel = p_channel AND idempotency_key = p_idempotency_key
           AND expires_at > NOW();
         IF FOUND THEN
-            RETURN QUERY SELECT NULL::BIGINT, v_offset, v_idempotent_epoch, TRUE, 'idempotency'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
+            RETURN QUERY SELECT NULL::BIGINT, v_current_offset, v_idempotent_epoch, TRUE, 'idempotency'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
             RETURN;
         END IF;
     END IF;
@@ -497,3 +494,46 @@ BEGIN
     RETURN QUERY SELECT v_result.result_id, v_result.channel_offset, v_result.epoch;
 END;
 $$ LANGUAGE plpgsql;
+
+-- Roles which call these functions themselves need the rights they had: on the new
+-- table those they have on the state table, on the new functions those on the
+-- previous ones.
+DO $$
+DECLARE
+    r RECORD;
+    f TEXT;
+    old_func REGPROCEDURE;
+    new_func REGPROCEDURE;
+BEGIN
+    FOR r IN
+        SELECT a.grantee, a.privilege_type, a.is_grantable
+        FROM pg_class c, aclexplode(c.relacl) a
+        WHERE c.oid = '__PREFIX__state'::regclass AND a.grantee <> c.relowner
+          AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+    LOOP
+        EXECUTE 'GRANT ' || r.privilege_type || ' ON __PREFIX__removed TO '
+            || CASE WHEN r.grantee = 0 THEN 'PUBLIC' ELSE r.grantee::regrole::text END
+            || CASE WHEN r.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END;
+    END LOOP;
+
+    FOREACH f IN ARRAY ARRAY['__PREFIX__remove', '__PREFIX__remove_strict'] LOOP
+        old_func := to_regprocedure(f || '(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER)');
+        new_func := to_regprocedure(f || '(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER, BIGINT, TEXT)');
+        CONTINUE WHEN old_func IS NULL;
+        -- NULL are the default rights, which the new function has already.
+        IF (SELECT proacl FROM pg_proc WHERE oid = old_func) IS NOT NULL THEN
+            EXECUTE 'REVOKE ALL ON FUNCTION ' || new_func::text || ' FROM PUBLIC';
+            FOR r IN
+                SELECT a.grantee, a.is_grantable
+                FROM pg_proc p, aclexplode(p.proacl) a
+                WHERE p.oid = old_func AND a.grantee <> p.proowner
+            LOOP
+                EXECUTE 'GRANT EXECUTE ON FUNCTION ' || new_func::text || ' TO '
+                    || CASE WHEN r.grantee = 0 THEN 'PUBLIC' ELSE r.grantee::regrole::text END
+                    || CASE WHEN r.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END;
+            END LOOP;
+        END IF;
+        EXECUTE 'DROP FUNCTION ' || old_func::text;
+    END LOOP;
+END;
+$$;

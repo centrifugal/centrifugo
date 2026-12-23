@@ -561,12 +561,12 @@ BEGIN
     -- (stored in the idempotency row), not the live meta epoch — see publish
     -- for the same rationale.
     IF p_idempotency_key IS NOT NULL THEN
-        SELECT result_offset, result_epoch INTO v_offset, v_idempotent_epoch
+        SELECT result_offset, result_epoch INTO v_current_offset, v_idempotent_epoch
         FROM __PREFIX__idempotency
         WHERE channel = p_channel AND idempotency_key = p_idempotency_key
           AND expires_at > NOW();
         IF FOUND THEN
-            RETURN QUERY SELECT NULL::BIGINT, v_offset, v_idempotent_epoch, TRUE, 'idempotency'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
+            RETURN QUERY SELECT NULL::BIGINT, v_current_offset, v_idempotent_epoch, TRUE, 'idempotency'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
             RETURN;
         END IF;
     END IF;
