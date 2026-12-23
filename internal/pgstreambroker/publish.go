@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/jackc/pgx/v5"
 )
 
 // Publish writes a publication to the history table and assigns a stream
@@ -168,40 +169,41 @@ func (e *PostgresStreamBroker) historyMetaTTL(requested time.Duration) time.Dura
 // PresenceManager (presence.go) through the functions below, and delivered by
 // the outbox poller to its event handler.
 
-func (e *PostgresStreamBroker) publishJoinViaHistory(ch string, info *centrifuge.ClientInfo) error {
-	return e.publishJoinLeaveViaHistory(e.names.publishJoin, ch, info)
-}
-
-func (e *PostgresStreamBroker) publishLeaveViaHistory(ch string, info *centrifuge.ClientInfo) error {
-	return e.publishJoinLeaveViaHistory(e.names.publishLeave, ch, info)
-}
-
-func (e *PostgresStreamBroker) publishJoinLeaveViaHistory(funcName, ch string, info *centrifuge.ClientInfo) error {
-	ctx := context.Background()
-
-	var clientID, userID string
-	var connInfo, chanInfo []byte
-	if info != nil {
-		clientID = info.ClientID
-		userID = info.UserID
-		connInfo = info.ConnInfo
-		chanInfo = info.ChanInfo
+// joinLeaveArgs returns the statement writing a join or leave, and its
+// arguments.
+func (e *PostgresStreamBroker) joinLeaveArgs(leave bool, ch string, info *centrifuge.ClientInfo) (string, []any) {
+	funcName := e.names.publishJoin
+	if leave {
+		funcName = e.names.publishLeave
 	}
+	if info == nil {
+		info = &centrifuge.ClientInfo{}
+	}
+	return "SELECT " + funcName + "($1, $2, $3, $4, $5, $6)", []any{
+		ch, info.ClientID, info.UserID, e.dataParam(info.ConnInfo), e.dataParam(info.ChanInfo), e.conf.NumShards,
+	}
+}
 
-	query := fmt.Sprintf(
-		`SELECT %s($1, $2, $3, $4, $5, $6)`,
-		funcName,
-	)
-	var id int64
-	if err := e.pool.QueryRow(ctx, query,
-		ch,
-		clientID,
-		userID,
-		e.dataParam(connInfo),
-		e.dataParam(chanInfo),
-		e.conf.NumShards,
-	).Scan(&id); err != nil {
-		return fmt.Errorf("postgres stream broker: %s: %w", funcName, err)
+// writeJoinLeaves writes join/leaves of one channel in order, in one round
+// trip and one transaction (the implicit one of a batch): all or none. Of one
+// channel only: every statement locks the channel's shard, and a transaction
+// locking several shards could deadlock with another.
+func (e *PostgresStreamBroker) writeJoinLeaves(ctx context.Context, items []*joinLeave) error {
+	if len(items) == 1 {
+		query, args := e.joinLeaveArgs(items[0].leave, items[0].ch, items[0].info)
+		if _, err := e.pool.Exec(ctx, query, args...); err != nil {
+			return fmt.Errorf("postgres stream broker: write join/leave: %w", err)
+		}
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, it := range items {
+		query, args := e.joinLeaveArgs(it.leave, it.ch, it.info)
+		batch.Queue(query, args...)
+	}
+	// Close reads every result and returns the first error.
+	if err := e.pool.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("postgres stream broker: write join/leave: %w", err)
 	}
 	return nil
 }

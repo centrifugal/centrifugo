@@ -19,6 +19,7 @@ import (
 	"github.com/centrifugal/centrifuge"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -528,6 +529,130 @@ func TestPostgresPresenceManager_JoinLeave(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&leaveCount))
 }
 
+// Join/leaves of one channel are written in the order the presence manager
+// decided them, in batches under concurrency, and a row PostgreSQL refuses
+// fails its own call only.
+func TestPostgresPresenceManager_JoinLeaveBatches(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	e, err := NewPostgresStreamBroker(node, PostgresStreamBrokerConfig{DSN: getPostgresConnString(t), NumShards: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = e.Close(ctx)
+		_ = node.Shutdown(ctx)
+	})
+	require.NoError(t, e.EnsureSchema(ctx))
+	pm, err := NewPresenceManager(node, e, nil)
+	require.NoError(t, err)
+	require.NoError(t, pm.RegisterEventHandler(node))
+	var writes atomic.Int64
+	pm.writer.write = func(ctx context.Context, items []*joinLeave) error {
+		writes.Add(1)
+		return e.writeJoinLeaves(ctx, items)
+	}
+
+	const clients, rounds = 100, 5
+	var wg sync.WaitGroup
+	for i := range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			info := &centrifuge.ClientInfo{ClientID: fmt.Sprintf("c%d", i), ConnInfo: []byte(`{}`)}
+			bad := i%10 == 0
+			if bad {
+				info.ConnInfo = []byte(`{"a":"\u0000"}`) // valid JSON, not valid JSONB.
+			}
+			for range rounds {
+				res, err := pm.AddPresence(ctx, "room", info, centrifuge.AddPresenceOptions{EmitJoin: true})
+				assert.Equal(t, bad, err != nil)
+				assert.Equal(t, !bad, res.Joined)
+				left, err := pm.RemovePresence(ctx, "room", info, centrifuge.RemovePresenceOptions{EmitLeave: true})
+				assert.Equal(t, bad, err != nil)
+				assert.Equal(t, !bad, left.Left)
+			}
+		}()
+	}
+	wg.Wait()
+
+	rows, err := e.pool.Query(ctx, "SELECT client_id, kind FROM "+e.names.stream+" WHERE channel = 'room' ORDER BY id")
+	require.NoError(t, err)
+	defer rows.Close()
+	kinds := map[string][]int{}
+	for rows.Next() {
+		var id string
+		var kind int
+		require.NoError(t, rows.Scan(&id, &kind))
+		kinds[id] = append(kinds[id], kind)
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, kinds, clients-clients/10)
+	for id, got := range kinds {
+		require.Equal(t, []int{1, 2, 1, 2, 1, 2, 1, 2, 1, 2}, got, id)
+	}
+	require.Empty(t, pm.writer.calls)
+
+	_, err = pm.AddPresence(ctx, "room", &centrifuge.ClientInfo{ClientID: "x", ConnInfo: []byte(`{`)}, centrifuge.AddPresenceOptions{EmitJoin: true})
+	require.ErrorContains(t, err, "not valid JSON")
+	require.Positive(t, writes.Load())
+}
+
+// A write in flight holds up neither other channels nor the queueing of its
+// own channel, and what was queued meanwhile is written together.
+func TestPresenceManagerJoinLeaveWriteInFlight(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	pm, err := NewPresenceManager(node, &PostgresStreamBroker{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, pm.RegisterEventHandler(node))
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var sizes []int
+	pm.writer.write = func(_ context.Context, items []*joinLeave) error {
+		if items[0].ch != "hot" {
+			return nil
+		}
+		mu.Lock()
+		sizes = append(sizes, len(items))
+		mu.Unlock()
+		<-release
+		return nil
+	}
+	var wg sync.WaitGroup
+	join := func(ch, id string) {
+		_, err := pm.AddPresence(ctx, ch, &centrifuge.ClientInfo{ClientID: id}, centrifuge.AddPresenceOptions{EmitJoin: true})
+		assert.NoError(t, err)
+	}
+	queued := func() int {
+		pm.writer.mu.Lock()
+		defer pm.writer.mu.Unlock()
+		return len(pm.writer.queues["hot"])
+	}
+	inFlight := func() bool { mu.Lock(); defer mu.Unlock(); return len(sizes) == 1 }
+	wg.Add(1)
+	go func() { defer wg.Done(); join("hot", "first") }()
+	require.Eventually(t, inFlight, 5*time.Second, time.Millisecond)
+	for i := range 300 {
+		wg.Add(1)
+		go func() { defer wg.Done(); join("hot", fmt.Sprint(i)) }()
+	}
+	require.Eventually(t, func() bool { return queued() == 300 }, 5*time.Second, time.Millisecond)
+	for i := range 200 { // some share the presence manager's lock with hot.
+		join(fmt.Sprintf("other%d", i), "c")
+	}
+	close(release)
+	wg.Wait()
+	require.Equal(t, []int{1, maxJoinLeaveBatch, 300 - maxJoinLeaveBatch}, sizes)
+	require.Eventually(t, func() bool {
+		pm.writer.mu.Lock()
+		defer pm.writer.mu.Unlock()
+		return len(pm.writer.queues) == 0
+	}, 5*time.Second, time.Millisecond)
+}
+
 // TestPostgresStreamBroker_OutboxOrdering verifies that concurrent publishes
 // to a channel are delivered in per-channel offset order via the outbox.
 func TestPostgresStreamBroker_OutboxOrdering(t *testing.T) {
@@ -979,10 +1104,10 @@ func TestPostgresStreamBroker_JoinLeave_ShardLockSerialization(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < totalJoins; i++ {
-			require.NoError(t, e.publishJoinViaHistory(channel, &centrifuge.ClientInfo{
+			require.NoError(t, e.writeJoinLeaves(context.Background(), []*joinLeave{{ch: channel, info: &centrifuge.ClientInfo{
 				ClientID: fmt.Sprintf("c%d", i),
 				UserID:   fmt.Sprintf("u%d", i),
-			}))
+			}}}))
 		}
 	}()
 	wg.Wait()
