@@ -189,7 +189,15 @@ func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts c
 	if b.config.RawMode.Enabled {
 		return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), data)
 	}
-	push := &protocol.Push{
+	byteMessage, err := publicationPush(ch, data, opts).MarshalCF()
+	if err != nil {
+		return centrifuge.PublishResult{}, err
+	}
+	return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
+}
+
+func publicationPush(ch string, data []byte, opts centrifuge.PublishOptions) *protocol.Push {
+	return &protocol.Push{
 		Channel: ch,
 		Pub: &protocol.Publication{
 			Data:  data,
@@ -197,13 +205,16 @@ func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts c
 			Tags:  opts.Tags,
 			Delta: opts.UseDelta, // Will be cleaned up before passing to Node.
 			Time:  time.Now().UnixMilli(),
+			// Set for the fan-out of a PostgreSQL broker.
+			Key:         opts.Key,
+			Removed:     opts.Removed,
+			Offset:      opts.Offset,
+			Epoch:       opts.Epoch,
+			PrevData:    opts.PrevData,
+			PrevTags:    opts.PrevTags,
+			TagsChanged: opts.PrevTags != nil,
 		},
 	}
-	byteMessage, err := push.MarshalCF()
-	if err != nil {
-		return centrifuge.PublishResult{}, err
-	}
-	return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
 }
 
 // We experimentally support attaching epoch to publication.
@@ -298,7 +309,10 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 			specificChannel = push.Channel
 		}
 		sp := centrifuge.StreamPosition{}
-		if push.Pub.Offset > 0 && push.Pub.Tags != nil {
+		if push.Pub.Epoch != "" {
+			sp.Offset = push.Pub.Offset
+			sp.Epoch = push.Pub.Epoch
+		} else if push.Pub.Offset > 0 && push.Pub.Tags != nil {
 			sp.Offset = push.Pub.Offset
 			sp.Epoch = push.Pub.Tags[epochTagsKey]
 		}
@@ -307,7 +321,12 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 		delete(push.Pub.Tags, epochTagsKey)
 		delta := push.Pub.Delta
 		push.Pub.Delta = false
-		_ = b.eventHandler.HandlePublication(subChannel, pubFromProto(push.Pub, specificChannel), sp, delta, nil)
+		var prevPub *centrifuge.Publication
+		if len(push.Pub.PrevData) > 0 {
+			prevPub = &centrifuge.Publication{Data: push.Pub.PrevData}
+			delta = true
+		}
+		_ = b.eventHandler.HandlePublication(subChannel, pubFromProto(push.Pub, specificChannel), sp, delta, prevPub)
 	} else if push.Join != nil || push.Leave != nil {
 		// Join/leave come over the presence manager's subjects now (see
 		// presence.go): one from an older node is ignored.
@@ -410,12 +429,19 @@ func pubFromProto(pub *protocol.Publication, specificChannel string) *centrifuge
 	if pub == nil {
 		return nil
 	}
+	prevTags := pub.GetPrevTags()
+	if pub.GetTagsChanged() && prevTags == nil {
+		prevTags = map[string]string{}
+	}
 	return &centrifuge.Publication{
-		Offset:  pub.GetOffset(),
-		Data:    pub.Data,
-		Info:    infoFromProto(pub.GetInfo()),
-		Channel: specificChannel,
-		Tags:    pub.GetTags(),
-		Time:    pub.Time,
+		Offset:   pub.GetOffset(),
+		Data:     pub.Data,
+		Info:     infoFromProto(pub.GetInfo()),
+		Channel:  specificChannel,
+		Tags:     pub.GetTags(),
+		Time:     pub.Time,
+		Key:      pub.GetKey(),
+		Removed:  pub.GetRemoved(),
+		PrevTags: prevTags,
 	}
 }
