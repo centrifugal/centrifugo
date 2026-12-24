@@ -617,6 +617,10 @@ BEGIN
     -- doesn't stand before the one of the removal.
     SELECT EXISTS(SELECT 1 FROM __PREFIX__state WHERE channel = p_channel AND key = p_key AND (expires_at IS NULL OR expires_at > NOW() OR p_key_version IS NOT NULL)) INTO v_exists;
     IF NOT v_exists THEN
+        -- The version is valid as long as the epoch.
+        IF p_key_version IS NOT NULL AND p_meta_ttl IS NOT NULL THEN
+            UPDATE __PREFIX__meta SET expires_at = NOW() + p_meta_ttl, updated_at = NOW() WHERE channel = p_channel;
+        END IF;
         RETURN QUERY SELECT NULL::BIGINT, v_offset, v_epoch, TRUE, 'key_not_found'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
         RETURN;
     END IF;

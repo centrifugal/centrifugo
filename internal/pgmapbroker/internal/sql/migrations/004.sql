@@ -1,5 +1,5 @@
 -- Schema version 4: publications carry the tags of the entry they replace when
--- those differ (prev_tags), and removals may have a version, kept for an hour in the
+-- those differ (prev_tags), and removals may have a version, kept for up to an hour in the
 -- removed table. Don't edit after the release: later changes of these functions go
 -- to migrations of their own and to schema.sql.
 
@@ -418,6 +418,10 @@ BEGIN
     -- doesn't stand before the one of the removal.
     SELECT EXISTS(SELECT 1 FROM __PREFIX__state WHERE channel = p_channel AND key = p_key AND (expires_at IS NULL OR expires_at > NOW() OR p_key_version IS NOT NULL)) INTO v_exists;
     IF NOT v_exists THEN
+        -- The version is valid as long as the epoch.
+        IF p_key_version IS NOT NULL AND p_meta_ttl IS NOT NULL THEN
+            UPDATE __PREFIX__meta SET expires_at = NOW() + p_meta_ttl, updated_at = NOW() WHERE channel = p_channel;
+        END IF;
         RETURN QUERY SELECT NULL::BIGINT, v_offset, v_epoch, TRUE, 'key_not_found'::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
         RETURN;
     END IF;
@@ -497,6 +501,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- The migration may be applied by another role than the owner of the schema: the new
+-- table and functions go to the owner of the state table and of the previous functions.
 -- Roles which call these functions themselves need the rights they had: on the new
 -- table those they have on the state table, on the new functions those on the
 -- previous ones.
@@ -506,7 +512,10 @@ DECLARE
     f TEXT;
     old_func REGPROCEDURE;
     new_func REGPROCEDURE;
+    owner_role REGROLE;
 BEGIN
+    SELECT relowner::regrole INTO owner_role FROM pg_class WHERE oid = '__PREFIX__state'::regclass;
+    EXECUTE 'ALTER TABLE __PREFIX__removed OWNER TO ' || owner_role::text;
     FOR r IN
         SELECT a.grantee, a.privilege_type, a.is_grantable
         FROM pg_class c, aclexplode(c.relacl) a
@@ -521,6 +530,8 @@ BEGIN
     FOREACH f IN ARRAY ARRAY['__PREFIX__remove', '__PREFIX__remove_strict'] LOOP
         old_func := to_regprocedure(f || '(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER)');
         new_func := to_regprocedure(f || '(TEXT, TEXT, INTERVAL, BIGINT, TEXT, TEXT, INTERVAL, TEXT, TEXT, INTEGER, BIGINT, TEXT)');
+        EXECUTE 'ALTER FUNCTION ' || new_func::text || ' OWNER TO '
+            || coalesce((SELECT proowner::regrole FROM pg_proc WHERE oid = old_func), owner_role)::text;
         CONTINUE WHEN old_func IS NULL;
         -- NULL are the default rights, which the new function has already.
         IF (SELECT proacl FROM pg_proc WHERE oid = old_func) IS NOT NULL THEN

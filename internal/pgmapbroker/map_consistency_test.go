@@ -170,6 +170,20 @@ func TestPostgresMapBroker_RemovedVersions(t *testing.T) {
 	require.Equal(t, notFound, res.SuppressReason)
 	require.Equal(t, none, publish("z", 9, ""))
 
+	// The version is valid as long as the epoch, so a removal prolongs the meta
+	// when the key doesn't exist too.
+	metaExpires := func() (at time.Time) {
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT expires_at FROM "+e.names.meta+" WHERE channel = $1", ch).Scan(&at))
+		return at
+	}
+	_, err = e.pool.Exec(ctx, "UPDATE "+e.names.meta+" SET expires_at = NOW() + INTERVAL '1 second' WHERE channel = $1", ch)
+	require.NoError(t, err)
+	before := metaExpires()
+	require.Equal(t, notFound, remove("missing", 0, ""))
+	require.Equal(t, before, metaExpires())
+	require.Equal(t, notFound, remove("missing", 7, ""))
+	require.True(t, metaExpires().After(before.Add(5*time.Second)))
+
 	_, err = e.pool.Exec(ctx, "SELECT * FROM "+e.names.remove+"_strict('ch', 'z', p_key_version => 0)")
 	require.ErrorContains(t, err, "version conflict")
 }
@@ -232,7 +246,26 @@ func TestPostgresMapBroker_Migration4(t *testing.T) {
 		require.NoError(t, err, q)
 	}
 	t.Cleanup(func() { _, _ = e.pool.Exec(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role) })
-	asRole := func(q string) {
+
+	// The schema belongs to the role of Centrifugo, an administrator migrates it.
+	owner := "owner_" + role
+	for _, q := range []string{
+		"CREATE ROLE " + owner, "GRANT USAGE ON SCHEMA " + schema + " TO " + owner,
+		`DO $$ DECLARE r RECORD; BEGIN
+			FOR r IN SELECT oid::regclass AS t FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind IN ('r', 'p') LOOP
+				EXECUTE 'ALTER TABLE ' || r.t || ' OWNER TO ` + owner + `';
+			END LOOP;
+			FOR r IN SELECT oid::regprocedure AS f FROM pg_proc WHERE pronamespace = current_schema()::regnamespace LOOP
+				EXECUTE 'ALTER FUNCTION ' || r.f || ' OWNER TO ` + owner + `';
+			END LOOP;
+		END $$`,
+	} {
+		_, err := e.pool.Exec(ctx, q)
+		require.NoError(t, err, q)
+	}
+	t.Cleanup(func() { _, _ = e.pool.Exec(ctx, "DROP OWNED BY "+owner+" CASCADE; DROP ROLE "+owner) })
+
+	as := func(role, q string) {
 		t.Helper()
 		tx, err := e.pool.Begin(ctx)
 		require.NoError(t, err)
@@ -243,6 +276,7 @@ func TestPostgresMapBroker_Migration4(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, tx.Commit(ctx))
 	}
+	asRole := func(q string) { t.Helper(); as(role, q) }
 	asRole("SELECT * FROM " + p.publish + "('app', 'k', 'x')")
 	_, err := e.pool.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', 'k', 'x', '{\"a\":\"1\"}'::jsonb)")
 	require.NoError(t, err)
@@ -251,6 +285,14 @@ func TestPostgresMapBroker_Migration4(t *testing.T) {
 	require.Equal(t, fresh, describe())
 	asRole("SELECT * FROM " + p.publish + "('app', 'k2', 'x')")
 	asRole("SELECT * FROM " + p.remove + "('app', 'k', p_key_version => 5)")
+	as(owner, "SELECT * FROM "+p.publish+"('own', 'k', 'x')")
+	as(owner, "SELECT * FROM "+p.remove+"('own', 'k', p_key_version => 5)")
+	as(owner, "DELETE FROM "+p.removed+" WHERE channel = 'own'")
+	var foreign string
+	require.NoError(t, e.pool.QueryRow(ctx, `SELECT coalesce(string_agg(name, ', '), '') FROM (
+		SELECT relname::text AS name FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind IN ('r', 'p') AND relowner <> $1::regrole
+		UNION ALL SELECT proname::text FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND proowner <> $1::regrole) x`, owner).Scan(&foreign))
+	require.Empty(t, foreign, "belong to another role")
 	var public bool
 	require.NoError(t, e.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_proc, aclexplode(proacl) a WHERE oid = $1::regproc AND a.grantee = 0)", p.remove).Scan(&public))
 	require.False(t, public, "not granted to all")

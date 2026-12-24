@@ -3473,7 +3473,7 @@
         },
         "version": {
           "type": "integer",
-          "description": "version is the per-key version of the removal: it is suppressed when the\nkey's current version is higher, and publications with a version not\nhigher than it which come later are suppressed, for an hour. Without it\nthe removal forgets the key's version."
+          "description": "version is the per-key version of the removal: it is suppressed when the\nkey's current version is higher, and publications with a version not\nhigher than it which come later are suppressed, for an hour, or for\nmap.meta_ttl after the last change of the channel if that is less.\nWithout it the removal forgets the key's version."
         },
         "version_epoch": {
           "type": "string",

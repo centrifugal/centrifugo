@@ -2326,7 +2326,8 @@ type MapRemoveResult struct {
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// version is the key's version at the removal: Centrifugo drops a removal
 	// older than the key's latest version, and publications not newer than the
-	// removal which come within an hour after it.
+	// removal which come within an hour after it, or within map.meta_ttl after
+	// the last change of the channel if that is less.
 	Version uint64 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
 	// version_epoch scopes version, for versions which may start over.
 	VersionEpoch  string `protobuf:"bytes,5,opt,name=version_epoch,json=versionEpoch,proto3" json:"version_epoch,omitempty"`

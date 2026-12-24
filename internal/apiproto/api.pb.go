@@ -9905,8 +9905,9 @@ type MapRemoveRequest struct {
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// version is the per-key version of the removal: it is suppressed when the
 	// key's current version is higher, and publications with a version not
-	// higher than it which come later are suppressed, for an hour. Without it
-	// the removal forgets the key's version.
+	// higher than it which come later are suppressed, for an hour, or for
+	// map.meta_ttl after the last change of the channel if that is less.
+	// Without it the removal forgets the key's version.
 	Version uint64 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
 	// version_epoch scopes version. A different epoch resets version
 	// comparison.
