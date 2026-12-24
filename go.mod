@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/aws/smithy-go v1.32.0
-	github.com/centrifugal/centrifuge v0.40.2-0.20261224062315-254a94e37c21
+	github.com/centrifugal/centrifuge v0.40.2-0.20261224183104-77b53782ce3b
 	github.com/centrifugal/protocol v0.23.2-0.20261223190753-a60f6b1c9920
 	github.com/cristalhq/jwt/v5 v5.4.0
 	github.com/go-viper/mapstructure/v2 v2.6.0
