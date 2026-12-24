@@ -1142,6 +1142,9 @@ func (e *PostgresMapBroker) Publish(ctx context.Context, ch string, key string, 
 	newPos := centrifuge.StreamPosition{Offset: uint64(channelOffset), Epoch: epoch}
 
 	if suppressed {
+		if err := e.expireUnusedMeta(ctx, ch, chOpts, channelOffset, 0); err != nil {
+			return centrifuge.MapUpdateResult{}, err
+		}
 		result := centrifuge.MapUpdateResult{
 			Position:       newPos,
 			Suppressed:     true,
@@ -1251,6 +1254,13 @@ func (e *PostgresMapBroker) Remove(ctx context.Context, ch string, key string, o
 	newPos := centrifuge.StreamPosition{Offset: uint64(channelOffset), Epoch: epoch}
 
 	if suppressed {
+		var atLeast time.Duration
+		if opts.Version > 0 {
+			atLeast = removedVersionTTL
+		}
+		if err := e.expireUnusedMeta(ctx, ch, chOpts, channelOffset, atLeast); err != nil {
+			return centrifuge.MapUpdateResult{}, err
+		}
 		result := centrifuge.MapUpdateResult{
 			Position:       newPos,
 			Suppressed:     true,

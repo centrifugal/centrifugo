@@ -344,3 +344,35 @@ func TestPostgresMapBroker_SuppressedCreatesExpiringMeta(t *testing.T) {
 		})
 	}
 }
+
+// The same for a persistent map with an initial TTL of the meta. The first
+// publication makes the meta permanent.
+func TestPostgresMapBroker_SuppressedPersistentMetaTTLInitial(t *testing.T) {
+	t.Parallel()
+	opts := persistentMap
+	opts.MetaTTLInitial = 10 * time.Minute
+	e := newMapEpochBroker(t, opts, centrifuge.Config{})
+	ctx := context.Background()
+	expiresIn := func(ch string) (seconds *float64) {
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT EXTRACT(EPOCH FROM expires_at - NOW())::float8 FROM "+e.names.meta+" WHERE channel = $1", ch).Scan(&seconds))
+		return seconds
+	}
+	publish := func(ch string, mode centrifuge.KeyMode) bool {
+		res, err := e.Publish(ctx, ch, "k", centrifuge.MapPublishOptions{Data: []byte(`1`), KeyMode: mode})
+		require.NoError(t, err)
+		return res.Suppressed
+	}
+	require.True(t, publish("a", centrifuge.KeyModeIfExists))
+	require.NotNil(t, expiresIn("a"))
+	require.InDelta(t, 600, *expiresIn("a"), 30)
+	require.False(t, publish("a", centrifuge.KeyModeReplace))
+	require.Nil(t, expiresIn("a"))
+	require.True(t, publish("a", centrifuge.KeyModeIfNew))
+	require.Nil(t, expiresIn("a"), "has publications")
+
+	res, err := e.Remove(ctx, "b", "k", centrifuge.MapRemoveOptions{Version: 5})
+	require.NoError(t, err)
+	require.True(t, res.Suppressed)
+	require.NotNil(t, expiresIn("b"))
+	require.InDelta(t, 3600, *expiresIn("b"), 30, "as long as the version of the removal")
+}
