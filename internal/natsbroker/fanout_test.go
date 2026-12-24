@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/centrifugal/protocol"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
 )
@@ -47,5 +48,30 @@ func TestFanoutPublication(t *testing.T) {
 		}}}
 		b.handleClientMessage("ch", data, &nats.Subscription{Subject: "ch"})
 		require.Equal(t, 1, calls)
+	}
+}
+
+// Nodes of versions up to v6.10.6 take the epoch from a tag: without it a
+// subscriber with positioning gets an insufficient state.
+func TestFanoutPublicationEpochForOlderNodes(t *testing.T) {
+	tags := map[string]string{"a": "1"}
+	for _, opts := range []centrifuge.PublishOptions{{Offset: 5, Epoch: "e"}, {Offset: 5, Epoch: "e", Tags: tags}} {
+		require.Equal(t, "e", publicationPush("ch", []byte("data"), opts).Pub.Tags[epochTagsKey])
+	}
+	require.Equal(t, map[string]string{"a": "1"}, tags, "belongs to the caller")
+	require.Nil(t, publicationPush("ch", []byte("data"), centrifuge.PublishOptions{}).Pub.Tags)
+}
+
+// The previous data only saves traffic: it must not make a publication too large
+// for NATS.
+func TestFanoutPublicationMaxPayload(t *testing.T) {
+	opts := centrifuge.PublishOptions{Key: "k", Offset: 5, Epoch: "e", UseDelta: true, PrevData: make([]byte, 600)}
+	for limit, withPrev := range map[int64]bool{1000: false, 2000: true, 0: true} {
+		msg, err := encodePublication("ch", make([]byte, 600), opts, limit)
+		require.NoError(t, err)
+		var push protocol.Push
+		require.NoError(t, push.UnmarshalCF(msg))
+		require.Len(t, push.Pub.Data, 600)
+		require.Equal(t, withPrev, len(push.Pub.PrevData) > 0)
 	}
 }

@@ -189,20 +189,39 @@ func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts c
 	if b.config.RawMode.Enabled {
 		return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), data)
 	}
-	byteMessage, err := publicationPush(ch, data, opts).MarshalCF()
+	byteMessage, err := encodePublication(ch, data, opts, b.nc.MaxPayload())
 	if err != nil {
 		return centrifuge.PublishResult{}, err
 	}
 	return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
 }
 
+// encodePublication leaves out the previous data, which is only for the delta, when
+// NATS would refuse the message because of it. maxPayload 0: not known.
+func encodePublication(ch string, data []byte, opts centrifuge.PublishOptions, maxPayload int64) ([]byte, error) {
+	push := publicationPush(ch, data, opts)
+	msg, err := push.MarshalCF()
+	if err == nil && maxPayload > 0 && int64(len(msg)) > maxPayload && len(push.Pub.PrevData) > 0 {
+		push.Pub.PrevData = nil
+		return push.MarshalCF()
+	}
+	return msg, err
+}
+
 func publicationPush(ch string, data []byte, opts centrifuge.PublishOptions) *protocol.Push {
+	tags := opts.Tags
+	if opts.Epoch != "" {
+		// Nodes of versions up to v6.10.6 take the epoch from the tag.
+		tags = make(map[string]string, len(opts.Tags)+1)
+		maps.Copy(tags, opts.Tags)
+		tags[epochTagsKey] = opts.Epoch
+	}
 	return &protocol.Push{
 		Channel: ch,
 		Pub: &protocol.Publication{
 			Data:  data,
 			Info:  infoToProto(opts.ClientInfo),
-			Tags:  opts.Tags,
+			Tags:  tags,
 			Delta: opts.UseDelta, // Will be cleaned up before passing to Node.
 			Time:  time.Now().UnixMilli(),
 			// Set for the fan-out of a PostgreSQL broker.
@@ -319,6 +338,9 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 		// Strip the internal epoch tag so it isn't delivered to clients as if it
 		// were an application tag (no-op when absent).
 		delete(push.Pub.Tags, epochTagsKey)
+		if len(push.Pub.Tags) == 0 {
+			push.Pub.Tags = nil
+		}
 		delta := push.Pub.Delta
 		push.Pub.Delta = false
 		var prevPub *centrifuge.Publication
