@@ -3470,6 +3470,14 @@
         "idempotency_key": {
           "type": "string",
           "description": "idempotency_key drops duplicate removals upon retries, as it does for\nMapPublishRequest: a removal with a key already used in the channel is\nnot applied again, and its result is suppressed with suppress_reason\n\"idempotency\". Keys are kept for 5 minutes by default."
+        },
+        "version": {
+          "type": "integer",
+          "description": "version is the per-key version of the removal: it is suppressed when the\nkey's current version is higher, and publications with a version not\nhigher than it which come later are suppressed, for an hour, or for\nmap.meta_ttl after the last change of the channel if that is less.\nWithout it the removal forgets the key's version."
+        },
+        "version_epoch": {
+          "type": "string",
+          "description": "version_epoch scopes version. A different epoch resets version\ncomparison."
         }
       },
       "description": "MapRemoveRequest removes a key from a map channel."

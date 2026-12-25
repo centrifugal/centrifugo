@@ -120,12 +120,16 @@ func (h *MapRemoveHandler) Handle(node *centrifuge.Node) MapRemoveHandlerFunc {
 		key := e.Key
 		var tags map[string]string
 		var idempotencyKey string
+		var version uint64
+		var versionEpoch string
 		if mapRemoveRep.Result != nil {
 			if mapRemoveRep.Result.Key != "" {
 				key = mapRemoveRep.Result.Key
 			}
 			tags = mapRemoveRep.Result.Tags
 			idempotencyKey = mapRemoveRep.Result.IdempotencyKey
+			version = mapRemoveRep.Result.Version
+			versionEpoch = mapRemoveRep.Result.VersionEpoch
 		}
 
 		result, err := node.MapRemove(
@@ -133,6 +137,8 @@ func (h *MapRemoveHandler) Handle(node *centrifuge.Node) MapRemoveHandlerFunc {
 			centrifuge.MapRemoveOptions{
 				Tags:           tags,
 				IdempotencyKey: idempotencyKey,
+				Version:        version,
+				VersionEpoch:   versionEpoch,
 			},
 		)
 		return centrifuge.MapRemoveReply{Result: &result}, err

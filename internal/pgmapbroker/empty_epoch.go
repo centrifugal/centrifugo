@@ -93,6 +93,28 @@ func withEmptyMeta[T any](
 	return read(e.pool)
 }
 
+// removedVersionTTL is how long the version of a removed key is kept, see remove
+// in schema.sql.
+const removedVersionTTL = time.Hour
+
+// expireUnusedMeta gives the initial TTL to the meta of a persistent map which a
+// suppressed first operation created: the SQL functions don't know this TTL, and
+// the meta would stay forever. The first publication makes it permanent.
+func (e *PostgresMapBroker) expireUnusedMeta(ctx context.Context, ch string, chOpts centrifuge.MapChannelOptions, offset int64, atLeast time.Duration) error {
+	if offset > 0 || chOpts.MetaTTL > 0 || !chOpts.Mode.HasStream() {
+		return nil
+	}
+	ttl := e.emptyMetaFor(chOpts).ttl
+	if ttl == nil {
+		return nil
+	}
+	_, err := e.pool.Exec(ctx, fmt.Sprintf(`
+		UPDATE %s SET expires_at = NOW() + GREATEST($2::interval, $3::interval)
+		 WHERE channel = $1 AND top_offset = 0 AND expires_at IS NULL
+	`, e.names.meta), ch, *ttl, durationToIntervalString(atLeast))
+	return err
+}
+
 func (e *PostgresMapBroker) isSubscribed(ch string) bool {
 	_, ok := e.subscribed.Load(ch)
 	return ok

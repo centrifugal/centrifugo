@@ -172,21 +172,24 @@ func TestMapSchemaMigrationToV3_NotifyPayloadIsShard(t *testing.T) {
 	require.Equal(t, "", publish(), "version 2 functions")
 
 	// The migration file alone, as applied by hand with skip_schema_init.
-	for _, variant := range e.migrationVariants(schemaMigrations[3]) {
-		_, err := e.pool.Exec(ctx, variant.SQL)
-		require.NoError(t, err)
+	// The broker of this version needs migration 4 too.
+	for _, migration := range []int{3, 4} {
+		for _, variant := range e.migrationVariants(schemaMigrations[migration]) {
+			_, err := e.pool.Exec(ctx, variant.SQL)
+			require.NoError(t, err)
+		}
 	}
-	require.Equal(t, shard, publish(), "publish after migration 3")
+	require.Equal(t, shard, publish(), "publish after migrations 3 and 4")
 
 	_, err = e.Remove(ctx, channel, "k", centrifuge.MapRemoveOptions{})
 	require.NoError(t, err)
-	require.Equal(t, shard, nextNotifyPayload(t, conn), "remove after migration 3")
+	require.Equal(t, shard, nextNotifyPayload(t, conn), "remove after migrations 3 and 4")
 
 	require.Equal(t, shard, publish(), "publish before expiry")
 	_, err = e.pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET expires_at = NOW() - interval '1 second' WHERE channel = $1", e.names.state), channel)
 	require.NoError(t, err)
 	e.expireKeys(ctx)
-	require.Equal(t, shard, nextNotifyPayload(t, conn), "key expiry after migration 3")
+	require.Equal(t, shard, nextNotifyPayload(t, conn), "key expiry after migrations 3 and 4")
 
 	toV2()
 	require.NoError(t, e.EnsureSchema(ctx))

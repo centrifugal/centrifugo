@@ -36,10 +36,13 @@ var schemaMigration2 string
 //go:embed internal/sql/migrations/003.sql
 var schemaMigration3 string
 
+//go:embed internal/sql/migrations/004.sql
+var schemaMigration4 string
+
 // schemaVersion is the current schema version. Bump when adding migrations
 // or when the schema.sql template changes in a way that requires re-running
 // the CREATE OR REPLACE on existing installs.
-var schemaVersion = 3
+var schemaVersion = 4
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE. Each
 // template uses the same placeholders as `schema.sql`:
@@ -64,6 +67,7 @@ var schemaVersion = 3
 var schemaMigrations = map[int]string{
 	2: schemaMigration2,
 	3: schemaMigration3,
+	4: schemaMigration4,
 }
 
 func init() {
@@ -144,9 +148,9 @@ func splitSchemaSQL(sql string) (ddl, funcs string) {
 // EnsureSchema iterates over both jsonbPrefix and binaryPrefix to manage
 // both table sets regardless of the active mode.
 type pgNames struct {
-	stream, state, meta, idempotency, shardLock, schemaVersion string // table names (active variant)
-	publish, remove, expireKeys, ensureMeta                    string // function names (active variant)
-	notifyChannel                                              string // pg_notify channel name (active variant)
+	stream, state, meta, idempotency, removed, shardLock, schemaVersion string // table names (active variant)
+	publish, remove, expireKeys, ensureMeta                             string // function names (active variant)
+	notifyChannel                                                       string // pg_notify channel name (active variant)
 
 	// jsonbPrefix and binaryPrefix are the two full prefix strings for this
 	// broker's user TablePrefix, used by EnsureSchema to manage both variants.
@@ -170,6 +174,7 @@ func newPgNames(userPrefix string, binary bool) pgNames {
 		state:         p + "state",
 		meta:          p + "meta",
 		idempotency:   p + "idempotency",
+		removed:       p + "removed",
 		shardLock:     p + "shard_lock",
 		schemaVersion: p + "schema_version",
 		publish:       p + "publish",
@@ -1137,6 +1142,9 @@ func (e *PostgresMapBroker) Publish(ctx context.Context, ch string, key string, 
 	newPos := centrifuge.StreamPosition{Offset: uint64(channelOffset), Epoch: epoch}
 
 	if suppressed {
+		if err := e.expireUnusedMeta(ctx, ch, chOpts, channelOffset, 0); err != nil {
+			return centrifuge.MapUpdateResult{}, err
+		}
 		result := centrifuge.MapUpdateResult{
 			Position:       newPos,
 			Suppressed:     true,
@@ -1167,6 +1175,19 @@ func (e *PostgresMapBroker) Remove(ctx context.Context, ch string, key string, o
 	if chOpts.Mode.IsEphemeral() {
 		if opts.ExpectedPosition != nil {
 			return centrifuge.MapUpdateResult{}, errors.New("CAS (ExpectedPosition) requires recoverable or persistent mode")
+		}
+		if opts.Version > 0 {
+			return centrifuge.MapUpdateResult{}, errors.New("version-based dedup requires recoverable or persistent mode")
+		}
+	}
+
+	var keyVersion *int64
+	var keyVersionEpoch *string
+	if opts.Version > 0 {
+		v := int64(opts.Version)
+		keyVersion = &v
+		if opts.VersionEpoch != "" {
+			keyVersionEpoch = &opts.VersionEpoch
 		}
 	}
 
@@ -1218,12 +1239,12 @@ func (e *PostgresMapBroker) Remove(ctx context.Context, ch string, key string, o
 	var clientID, userID *string
 	err = e.pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT result_id, channel_offset, epoch, suppressed, suppress_reason, current_data, current_offset
-		FROM %s($1, $2, $3::interval, $4, $5, $6, $7::interval, $8, $9, $10)
+		FROM %s($1, $2, $3::interval, $4, $5, $6, $7::interval, $8, $9, $10, $11, $12)
 	`, e.names.remove),
 		ch, key, metaTTL, expectedOffset, expectedEpoch,
 		idempotencyKey, idempotencyTTL,
 		clientID, userID,
-		numShards,
+		numShards, keyVersion, keyVersionEpoch,
 	).Scan(&id, &channelOffset, &epoch, &suppressed, &suppressReason, &currentData, &currentOffset)
 
 	if err != nil {
@@ -1233,6 +1254,13 @@ func (e *PostgresMapBroker) Remove(ctx context.Context, ch string, key string, o
 	newPos := centrifuge.StreamPosition{Offset: uint64(channelOffset), Epoch: epoch}
 
 	if suppressed {
+		var atLeast time.Duration
+		if opts.Version > 0 {
+			atLeast = removedVersionTTL
+		}
+		if err := e.expireUnusedMeta(ctx, ch, chOpts, channelOffset, atLeast); err != nil {
+			return centrifuge.MapUpdateResult{}, err
+		}
 		result := centrifuge.MapUpdateResult{
 			Position:       newPos,
 			Suppressed:     true,
@@ -1547,7 +1575,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 		}
 		if unlimited {
 			streamQuery = fmt.Sprintf(`
-				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info
+				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info, prev_tags
 				FROM %s
 				WHERE channel = $1 AND channel_offset < $2
 				  AND epoch = (SELECT epoch FROM %s WHERE channel = $1)
@@ -1555,7 +1583,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 			`, streamTable, metaTable)
 		} else {
 			streamQuery = fmt.Sprintf(`
-				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info
+				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info, prev_tags
 				FROM %s
 				WHERE channel = $1 AND channel_offset < $2
 				  AND epoch = (SELECT epoch FROM %s WHERE channel = $1)
@@ -1566,7 +1594,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 	} else {
 		if unlimited {
 			streamQuery = fmt.Sprintf(`
-				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info
+				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info, prev_tags
 				FROM %s
 				WHERE channel = $1 AND channel_offset > $2
 				  AND epoch = (SELECT epoch FROM %s WHERE channel = $1)
@@ -1574,7 +1602,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 			`, streamTable, metaTable)
 		} else {
 			streamQuery = fmt.Sprintf(`
-				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info
+				SELECT key, data, tags, channel_offset, removed, client_id, user_id, conn_info, chan_info, prev_tags
 				FROM %s
 				WHERE channel = $1 AND channel_offset > $2
 				  AND epoch = (SELECT epoch FROM %s WHERE channel = $1)
@@ -1641,7 +1669,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 	backing := make([]centrifuge.Publication, 0, allocHint)
 	pubs := make([]*centrifuge.Publication, 0, allocHint)
 	// Column order: key(0), data(1), tags(2), channel_offset(3), removed(4),
-	//               client_id(5), user_id(6), conn_info(7), chan_info(8).
+	//               client_id(5), user_id(6), conn_info(7), chan_info(8), prev_tags(9).
 	var fmts pgColFormats
 	for rows.Next() {
 		if fmts == nil {
@@ -1663,6 +1691,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 				ChanInfo: e.rawDataBytes(&arena, raw[8], fmts[8]),
 			}
 		}
+		p.PrevTags = pgRawPrevTags(raw[9])
 		pubs = append(pubs, p)
 	}
 	rows.Close()
@@ -1737,6 +1766,7 @@ func (e *PostgresMapBroker) readStreamTx(ctx context.Context, pool *pgxpool.Pool
 				ChanInfo: e.rawDataBytes(&arena, raw[8], fmts[8]),
 			}
 		}
+		p.PrevTags = pgRawPrevTags(raw[9])
 		pubs = append(pubs, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -1790,6 +1820,10 @@ func (e *PostgresMapBroker) Clear(ctx context.Context, ch string, _ centrifuge.M
 		return err
 	}
 	_, err = tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE channel = $1`, e.names.meta), ch)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE channel = $1`, e.names.removed), ch)
 	if err != nil {
 		return err
 	}
@@ -1977,7 +2011,7 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, shard_id, channel, channel_offset, epoch, key, data, tags, removed,
-			   client_id, user_id, conn_info, chan_info, prev_data, created_at
+			   client_id, user_id, conn_info, chan_info, prev_data, created_at, prev_tags
 		FROM %s
 		WHERE id > $1 AND shard_id = ANY($2)
 		ORDER BY id
@@ -2000,7 +2034,7 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 	// Column order: id(0), shard_id(1), channel(2), channel_offset(3), epoch(4),
 	//              key(5), data(6), tags(7), removed(8),
 	//              client_id(9), user_id(10), conn_info(11), chan_info(12),
-	//              prev_data(13), created_at(14).
+	//              prev_data(13), created_at(14), prev_tags(15).
 	var fmts pgColFormats
 	for rows.Next() {
 		if fmts == nil {
@@ -2028,6 +2062,7 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 		p.Key = pgRawString(&arena, raw[5])
 		p.Data = e.rawDataBytes(&arena, raw[6], fmts[6])
 		p.Tags = pgRawJSONBMap(raw[7])
+		p.PrevTags = pgRawPrevTags(raw[15])
 		p.Removed = pgRawBool(raw[8], fmts[8])
 		p.Time = pgRawTimestampMillis(raw[14], fmts[14])
 		if raw[9] != nil {
@@ -2080,6 +2115,7 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 				Key:        pub.Key,
 				Removed:    pub.Removed,
 				Tags:       pub.Tags,
+				PrevTags:   pub.PrevTags,
 				Offset:     pub.Offset,
 				Epoch:      m.epoch,
 				UseDelta:   useDelta,
@@ -2313,6 +2349,12 @@ func (e *PostgresMapBroker) cleanupEntries(ctx context.Context) {
 			WHERE expires_at < NOW()
 			LIMIT $1
 		)`, e.names.idempotency))
+	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
+		`DELETE FROM %[1]s WHERE (channel, key) IN (
+			SELECT channel, key FROM %[1]s
+			WHERE expires_at < NOW()
+			LIMIT $1
+		) AND expires_at < NOW()`, e.names.removed))
 }
 
 // cleanupExpiredBatched runs a chunked DELETE loop, pausing between batches
@@ -2385,9 +2427,9 @@ func (e *PostgresMapBroker) ensurePartitionedStream(ctx context.Context) error {
 			Err: fmt.Errorf(
 				"%s exists but is not partitioned. pgmapbroker schema has changed "+
 					"and this build does not include migration logic. Drop the "+
-					"existing tables manually with: DROP TABLE IF EXISTS %s, %s, %s, %s, %s CASCADE",
+					"existing tables manually with: DROP TABLE IF EXISTS %s, %s, %s, %s, %s, %s CASCADE",
 				e.names.stream,
-				e.names.stream, e.names.state, e.names.meta, e.names.idempotency, e.names.shardLock,
+				e.names.stream, e.names.state, e.names.meta, e.names.idempotency, e.names.removed, e.names.shardLock,
 			),
 		}
 	}

@@ -1054,6 +1054,8 @@ func (h *Executor) MapRemove(ctx context.Context, cmd *MapRemoveRequest) *MapRem
 
 	opts := centrifuge.MapRemoveOptions{
 		IdempotencyKey: cmd.GetIdempotencyKey(),
+		Version:        cmd.GetVersion(),
+		VersionEpoch:   cmd.GetVersionEpoch(),
 	}
 
 	result, err := h.node.MapRemove(ctx, ch, cmd.Key, opts)
