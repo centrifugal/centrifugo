@@ -1816,7 +1816,6 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 	// Reverse read enforces the predicate too.
 	pubs, _, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{
-			Since:   &centrifuge.StreamPosition{Offset: 0},
 			Limit:   100,
 			Reverse: true,
 		},
@@ -2002,5 +2001,136 @@ func TestPostgresStreamBroker_DeltaDelivery(t *testing.T) {
 				require.Equal(t, p.prev, string(got.prev), p.data)
 			}
 		})
+	}
+}
+
+// An expired result stays in the table until the cleanup. A publication with its
+// key must be remembered as any other one, or its retries are published again.
+func TestPostgresStreamBroker_IdempotencyKeyExpired(t *testing.T) {
+	t.Parallel()
+	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{CleanupInterval: time.Hour})
+	ctx := context.Background()
+	for name, opts := range map[string]centrifuge.PublishOptions{
+		"history":    {HistoryTTL: time.Minute, HistorySize: 10, IdempotencyKey: "key"},
+		"no_history": {IdempotencyKey: "key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			publish := func() centrifuge.PublishResult {
+				res, err := e.Publish(ctx, name, []byte("{}"), opts)
+				require.NoError(t, err)
+				return res
+			}
+			first := publish()
+			require.False(t, first.Suppressed)
+			require.True(t, publish().Suppressed)
+
+			_, err := e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second' WHERE channel = $1", name)
+			require.NoError(t, err)
+			second := publish()
+			require.False(t, second.Suppressed)
+			retry := publish()
+			require.True(t, retry.Suppressed)
+			require.Equal(t, second.StreamPosition, retry.StreamPosition)
+		})
+	}
+}
+
+// The cleanup must not delete a result which a publication replaces while the
+// DELETE waits for its row.
+func TestPostgresStreamBroker_CleanupKeepsReplacedIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{CleanupInterval: time.Hour})
+	ctx := context.Background()
+	opts := centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10, IdempotencyKey: "key"}
+	_, err := e.Publish(ctx, "ch", []byte("{}"), opts)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second'")
+	require.NoError(t, err)
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => 'key')")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.cleanupSupportTables(ctx)
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM ' || $1 || ' %' AND $2::int = ANY(pg_blocking_pids(pid)))`,
+			e.names.idempotency, tx.Conn().PgConn().PID()).Scan(&waiting)
+		return err == nil && waiting
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(t, tx.Commit(ctx))
+	<-done
+
+	res, err := e.Publish(ctx, "ch", []byte("{}"), opts)
+	require.NoError(t, err)
+	require.True(t, res.Suppressed)
+}
+
+func TestPostgresStreamBroker_HistoryReverseSince(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newTestPostgresStreamBroker(t)
+	ctx := context.Background()
+	for range 5 {
+		_, err := e.Publish(ctx, "ch", []byte("{}"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
+		require.NoError(t, err)
+	}
+	for since, want := range [][]uint64{
+		nil, nil, {1}, {2, 1}, {3, 2, 1}, {4, 3, 2, 1},
+		// Above the top.
+		{5, 4, 3, 2, 1}, {5, 4, 3, 2, 1}, {5, 4, 3, 2, 1},
+	} {
+		pubs, sp, err := e.History(ctx, "ch", centrifuge.HistoryOptions{Filter: centrifuge.HistoryFilter{
+			Since: &centrifuge.StreamPosition{Offset: uint64(since)}, Limit: -1, Reverse: true,
+		}})
+		require.NoError(t, err)
+		require.Equal(t, uint64(5), sp.Offset)
+		var got []uint64
+		for _, pub := range pubs {
+			got = append(got, pub.Offset)
+		}
+		require.Equal(t, want, got, "since %d", since)
+	}
+}
+
+// Migration 3, applied by EnsureSchema or by hand, brings the functions of a
+// schema of version 2 to those of a fresh one.
+func TestPostgresStreamBroker_Migration3(t *testing.T) {
+	t.Parallel()
+	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{CleanupInterval: time.Hour})
+	ctx := context.Background()
+	functions := func() string {
+		var s string
+		require.NoError(t, e.pool.QueryRow(ctx, `SELECT string_agg(p.oid::regprocedure::text || md5(p.prosrc), E'\n' ORDER BY p.oid::regprocedure::text) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = current_schema()`).Scan(&s))
+		return s
+	}
+	apply := func(version int) {
+		for _, variant := range e.migrationVariants(schemaMigrations[version]) {
+			_, err := e.pool.Exec(ctx, variant.SQL)
+			require.NoError(t, err)
+		}
+	}
+	fresh := functions()
+
+	apply(2)
+	require.NotEqual(t, fresh, functions())
+	apply(3)
+	require.Equal(t, fresh, functions())
+
+	apply(2)
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		_, err := e.pool.Exec(ctx, "UPDATE "+prefix+"schema_version SET schema_version = 2")
+		require.NoError(t, err)
+	}
+	require.NoError(t, e.EnsureSchema(ctx))
+	require.Equal(t, fresh, functions())
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		var version int
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT schema_version FROM "+prefix+"schema_version WHERE id = 1").Scan(&version))
+		require.Equal(t, schemaVersion, version)
 	}
 }

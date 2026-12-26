@@ -5,6 +5,7 @@ package pgmapbroker
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -4896,4 +4897,164 @@ func useBaselineSchema(t *testing.T) {
 	version, migrations := schemaVersion, schemaMigrations
 	schemaVersion, schemaMigrations = 1, map[int]string{}
 	t.Cleanup(func() { schemaVersion, schemaMigrations = version, migrations })
+}
+
+// An expired result stays in the table until the cleanup. A publication or a
+// removal with its key must be remembered as any other one, or its retries are
+// applied again.
+func TestPostgresMapBroker_IdempotencyKeyExpired(t *testing.T) {
+	t.Parallel()
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	publish := func(ch, idempotencyKey string) centrifuge.MapUpdateResult {
+		res, err := e.Publish(ctx, ch, "k", centrifuge.MapPublishOptions{Data: []byte("{}"), IdempotencyKey: idempotencyKey})
+		require.NoError(t, err)
+		return res
+	}
+	for name, do := range map[string]func(ch string) centrifuge.MapUpdateResult{
+		"publish": func(ch string) centrifuge.MapUpdateResult { return publish(ch, "key") },
+		"remove": func(ch string) centrifuge.MapUpdateResult {
+			publish(ch, "") // There is a key to remove each time.
+			res, err := e.Remove(ctx, ch, "k", centrifuge.MapRemoveOptions{IdempotencyKey: "key"})
+			require.NoError(t, err)
+			return res
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.False(t, do(name).Suppressed)
+			require.True(t, do(name).Suppressed)
+
+			_, err := e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second' WHERE channel = $1", name)
+			require.NoError(t, err)
+			second := do(name)
+			require.False(t, second.Suppressed)
+			retry := do(name)
+			require.True(t, retry.Suppressed)
+			require.Equal(t, centrifuge.SuppressReasonIdempotency, retry.SuppressReason)
+			require.Equal(t, second.Position, retry.Position)
+		})
+	}
+}
+
+// The cleanup must not delete a result which a publication replaces while the
+// DELETE waits for its row.
+func TestPostgresMapBroker_CleanupKeepsReplacedIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	opts := centrifuge.MapPublishOptions{Data: []byte("{}"), IdempotencyKey: "key"}
+	_, err := e.Publish(ctx, "ch", "k", opts)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second'")
+	require.NoError(t, err)
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', 'k', '{}', p_idempotency_key => 'key')")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.cleanupEntries(ctx)
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM ' || $1 || ' %' AND $2::int = ANY(pg_blocking_pids(pid)))`,
+			e.names.idempotency, tx.Conn().PgConn().PID()).Scan(&waiting)
+		return err == nil && waiting
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(t, tx.Commit(ctx))
+	<-done
+
+	res, err := e.Publish(ctx, "ch", "k", opts)
+	require.NoError(t, err)
+	require.True(t, res.Suppressed)
+}
+
+func TestPostgresMapBroker_ReadStreamReverseSince(t *testing.T) {
+	t.Parallel()
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	for range 5 {
+		_, err := e.Publish(ctx, "ch", "k", centrifuge.MapPublishOptions{Data: []byte("{}")})
+		require.NoError(t, err)
+	}
+	for since, want := range [][]uint64{
+		nil, nil, {1}, {2, 1}, {3, 2, 1}, {4, 3, 2, 1},
+		// Above the top.
+		{5, 4, 3, 2, 1}, {5, 4, 3, 2, 1}, {5, 4, 3, 2, 1},
+	} {
+		res, err := e.ReadStream(ctx, "ch", centrifuge.MapReadStreamOptions{Filter: centrifuge.StreamFilter{
+			Since: &centrifuge.StreamPosition{Offset: uint64(since)}, Limit: -1, Reverse: true,
+		}})
+		require.NoError(t, err)
+		require.Equal(t, uint64(5), res.Position.Offset)
+		var got []uint64
+		for _, pub := range res.Publications {
+			got = append(got, pub.Offset)
+		}
+		require.Equal(t, want, got, "since %d", since)
+	}
+}
+
+// A read allocates for the publications it returns, not for its limit, which
+// comes from the server API. Not parallel: it measures allocations.
+func TestPostgresMapBroker_ReadStreamLargeLimitAllocs(t *testing.T) {
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	mapPublish(t, e, "ch", "k")
+	for name, filter := range map[string]centrifuge.StreamFilter{
+		"since": {Limit: 1_000_000, Since: &centrifuge.StreamPosition{}},
+		// Read in a transaction, see readStreamTx.
+		"reverse": {Limit: 1_000_000, Reverse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			res, err := e.ReadStream(ctx, "ch", centrifuge.MapReadStreamOptions{Filter: filter})
+			runtime.ReadMemStats(&after)
+			require.NoError(t, err)
+			require.Len(t, res.Publications, 1)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(10<<20))
+		})
+	}
+}
+
+// Migration 5, applied by EnsureSchema or by hand, brings the functions of a
+// schema of version 4 to those of a fresh one.
+func TestPostgresMapBroker_Migration5(t *testing.T) {
+	t.Parallel()
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	functions := func() string {
+		var s string
+		require.NoError(t, e.pool.QueryRow(ctx, `SELECT string_agg(p.oid::regprocedure::text || md5(p.prosrc), E'\n' ORDER BY p.oid::regprocedure::text) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = current_schema()`).Scan(&s))
+		return s
+	}
+	apply := func(version int) {
+		for _, variant := range e.migrationVariants(schemaMigrations[version]) {
+			_, err := e.pool.Exec(ctx, variant.SQL)
+			require.NoError(t, err)
+		}
+	}
+	fresh := functions()
+
+	apply(4)
+	require.NotEqual(t, fresh, functions())
+	apply(5)
+	require.Equal(t, fresh, functions())
+
+	apply(4)
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		_, err := e.pool.Exec(ctx, "UPDATE "+prefix+"schema_version SET schema_version = 4")
+		require.NoError(t, err)
+	}
+	require.NoError(t, e.EnsureSchema(ctx))
+	require.Equal(t, fresh, functions())
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		var version int
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT schema_version FROM "+prefix+"schema_version WHERE id = 1").Scan(&version))
+		require.Equal(t, schemaVersion, version)
+	}
 }

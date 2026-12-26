@@ -39,10 +39,13 @@ var schemaMigration3 string
 //go:embed internal/sql/migrations/004.sql
 var schemaMigration4 string
 
+//go:embed internal/sql/migrations/005.sql
+var schemaMigration5 string
+
 // schemaVersion is the current schema version. Bump when adding migrations
 // or when the schema.sql template changes in a way that requires re-running
 // the CREATE OR REPLACE on existing installs.
-var schemaVersion = 4
+var schemaVersion = 5
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE. Each
 // template uses the same placeholders as `schema.sql`:
@@ -68,6 +71,7 @@ var schemaMigrations = map[int]string{
 	2: schemaMigration2,
 	3: schemaMigration3,
 	4: schemaMigration4,
+	5: schemaMigration5,
 }
 
 func init() {
@@ -1661,7 +1665,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 		return centrifuge.MapStreamResult{}, err
 	}
 
-	allocHint := limit
+	allocHint := min(limit, 1001)
 	if unlimited {
 		allocHint = 64
 	}
@@ -1738,7 +1742,7 @@ func (e *PostgresMapBroker) readStreamTx(ctx context.Context, pool *pgxpool.Pool
 	}
 	defer rows.Close()
 
-	allocHint := limit
+	allocHint := min(limit, 1001)
 	if unlimited {
 		allocHint = 64
 	}
@@ -2348,7 +2352,7 @@ func (e *PostgresMapBroker) cleanupEntries(ctx context.Context) {
 			SELECT channel, idempotency_key FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-		)`, e.names.idempotency))
+		) AND expires_at < NOW()`, e.names.idempotency))
 	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
 		`DELETE FROM %[1]s WHERE (channel, key) IN (
 			SELECT channel, key FROM %[1]s

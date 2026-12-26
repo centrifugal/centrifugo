@@ -82,7 +82,7 @@ func (e *PostgresStreamBroker) cleanupSupportTables(ctx context.Context) {
 			SELECT channel, idempotency_key FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-		)`, e.names.idempotency))
+		) AND expires_at < NOW()`, e.names.idempotency))
 }
 
 const (
