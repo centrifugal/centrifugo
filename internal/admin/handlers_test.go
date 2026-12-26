@@ -2,10 +2,12 @@ package admin
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/centrifugal/centrifuge"
@@ -138,6 +140,68 @@ func TestAuthHandler_Throttled(t *testing.T) {
 
 	// A valid login from a different IP still succeeds during the attack.
 	require.Equal(t, http.StatusOK, post("7.7.7.7", "test-password"))
+}
+
+// heldBody is a request body which is not sent until proceed is closed.
+type heldBody struct {
+	io.Reader
+	once    sync.Once
+	started chan struct{}
+	proceed chan struct{}
+}
+
+func (b *heldBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	<-b.proceed
+	return b.Reader.Read(p)
+}
+
+// TestAuthHandler_ThrottledHeldBodies checks that requests which delay their
+// bodies can't get more passwords checked than the limit allows.
+func TestAuthHandler_ThrottledHeldBodies(t *testing.T) {
+	const limit, total = 10, 50
+	handler, err := NewHandler(&centrifuge.Node{}, nil, Config{Password: "secretpass", Secret: "supersecret"})
+	require.NoError(t, err)
+
+	proceed := make(chan struct{})
+	codes := make(chan int, total)
+	checked := 0
+	for i := 0; i < total; i++ {
+		password := "wrong"
+		if i >= limit {
+			password = "secretpass" // must not be checked: over the limit.
+		}
+		body := &heldBody{
+			Reader:  strings.NewReader("password=" + password),
+			started: make(chan struct{}),
+			proceed: proceed,
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/auth", body)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			codes <- resp.Code
+		}()
+		// Either the handler waits for the body, or the request was rejected.
+		select {
+		case <-body.started:
+			checked++
+		case <-done:
+		}
+	}
+	close(proceed)
+	counts := map[int]int{}
+	for i := 0; i < total; i++ {
+		counts[<-codes]++
+	}
+	require.Equal(t, limit, checked)
+	require.Equal(t, map[int]int{
+		http.StatusBadRequest:      limit,
+		http.StatusTooManyRequests: total - limit,
+	}, counts)
 }
 
 // TestAdminSecureTokenAuth_InsecureMode tests adminSecureTokenAuth allows request in insecure mode.

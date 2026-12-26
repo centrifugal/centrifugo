@@ -37,9 +37,10 @@ func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handl
 	mux := http.NewServeMux()
 	prefix := strings.TrimRight(h.config.HandlerPrefix, "/")
 	mux.Handle(prefix+"/admin/init", http.HandlerFunc(h.initHandler))
-	// Throttle repeated failed password attempts per client IP to slow brute-force
-	// of admin.password. Only failures count and each IP is tracked independently,
-	// so a valid login is never throttled - including while another source attacks.
+	// Throttle repeated failed password attempts per client IP (per /64 network for
+	// IPv6) to slow brute-force of admin.password. Successful logins don't use up the
+	// limit and each IP is tracked independently, so a login is not affected by
+	// another source attacking.
 	//
 	// This is best-effort, in-process protection only. The admin auth endpoint is
 	// intended to be reachable by trusted operators, and Centrifugo recommends
