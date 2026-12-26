@@ -5,6 +5,7 @@ package pgstreambroker
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -2035,40 +2036,38 @@ func TestPostgresStreamBroker_IdempotencyKeyExpired(t *testing.T) {
 	}
 }
 
-// The cleanup must not delete a result which a publication replaces while the
-// DELETE waits for its row.
-func TestPostgresStreamBroker_CleanupKeepsReplacedIdempotencyKey(t *testing.T) {
+// The cleanup must neither wait for a publication which replaces an expired
+// result, they could deadlock when its transaction has more of them, nor delete
+// the new result.
+func TestPostgresStreamBroker_CleanupSkipsReplacedIdempotencyKey(t *testing.T) {
 	t.Parallel()
 	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{CleanupInterval: time.Hour})
 	ctx := context.Background()
-	opts := centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10, IdempotencyKey: "key"}
-	_, err := e.Publish(ctx, "ch", []byte("{}"), opts)
-	require.NoError(t, err)
-	_, err = e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second'")
+	publish := func(key string) centrifuge.PublishResult {
+		res, err := e.Publish(ctx, "ch", []byte("{}"), centrifuge.PublishOptions{IdempotencyKey: key})
+		require.NoError(t, err)
+		return res
+	}
+	publish("replaced")
+	publish("expired")
+	_, err := e.pool.Exec(ctx, "UPDATE "+e.names.idempotency+" SET expires_at = NOW() - interval '1 second'")
 	require.NoError(t, err)
 
 	tx, err := e.pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => 'key')")
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => $1)", "replaced")
 	require.NoError(t, err)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		e.cleanupSupportTables(ctx)
-	}()
-	require.Eventually(t, func() bool {
-		var waiting bool
-		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM ' || $1 || ' %' AND $2::int = ANY(pg_blocking_pids(pid)))`,
-			e.names.idempotency, tx.Conn().PgConn().PID()).Scan(&waiting)
-		return err == nil && waiting
-	}, 10*time.Second, 5*time.Millisecond)
+	cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	e.cleanupSupportTables(cleanupCtx)
+	require.NoError(t, cleanupCtx.Err(), "the cleanup waits for the publication")
 	require.NoError(t, tx.Commit(ctx))
-	<-done
 
-	res, err := e.Publish(ctx, "ch", []byte("{}"), opts)
-	require.NoError(t, err)
-	require.True(t, res.Suppressed)
+	var keys []string
+	require.NoError(t, e.pool.QueryRow(ctx, "SELECT array_agg(idempotency_key) FROM "+e.names.idempotency).Scan(&keys))
+	require.Equal(t, []string{"replaced"}, keys)
+	require.True(t, publish("replaced").Suppressed)
 }
 
 func TestPostgresStreamBroker_HistoryReverseSince(t *testing.T) {
@@ -2095,6 +2094,17 @@ func TestPostgresStreamBroker_HistoryReverseSince(t *testing.T) {
 		}
 		require.Equal(t, want, got, "since %d", since)
 	}
+	// Offsets which don't fit into BIGINT, or almost.
+	read := func(offset uint64, reverse bool) int {
+		since := &centrifuge.StreamPosition{Offset: offset}
+		pubs, _, err := e.History(ctx, "ch", centrifuge.HistoryOptions{Filter: centrifuge.HistoryFilter{Since: since, Limit: -1, Reverse: reverse}})
+		require.NoError(t, err)
+		return len(pubs)
+	}
+	for _, offset := range []uint64{math.MaxInt64 - 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+		require.Equal(t, 5, read(offset, true), "since %d", offset)
+		require.Zero(t, read(offset, false), "since %d", offset)
+	}
 }
 
 // Migration 3, applied by EnsureSchema or by hand, brings the functions of a
@@ -2118,8 +2128,35 @@ func TestPostgresStreamBroker_Migration3(t *testing.T) {
 
 	apply(2)
 	require.NotEqual(t, fresh, functions())
+
+	// A role of an application which publishes with SQL could do without UPDATE.
+	role := fmt.Sprintf("app_%d", time.Now().UnixNano())
+	var schema string
+	require.NoError(t, e.pool.QueryRow(ctx, "SELECT current_schema()").Scan(&schema))
+	for _, q := range []string{
+		"CREATE ROLE " + role, "GRANT USAGE ON SCHEMA " + schema + " TO " + role,
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + schema + " TO " + role,
+		"GRANT USAGE ON ALL SEQUENCES IN SCHEMA " + schema + " TO " + role,
+		"REVOKE UPDATE ON " + e.names.idempotency + " FROM " + role,
+	} {
+		_, err := e.pool.Exec(ctx, q)
+		require.NoError(t, err, q)
+	}
+	t.Cleanup(func() { _, _ = e.pool.Exec(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role) })
+	publishAsRole := func(key string) error {
+		tx, err := e.pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+role)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => $1)", key)
+		return err
+	}
+	require.NoError(t, publishAsRole("before"))
+
 	apply(3)
 	require.Equal(t, fresh, functions())
+	require.NoError(t, publishAsRole("after"))
 
 	apply(2)
 	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {

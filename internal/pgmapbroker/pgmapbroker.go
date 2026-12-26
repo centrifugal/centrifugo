@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -1557,7 +1558,8 @@ func (e *PostgresMapBroker) ReadStream(ctx context.Context, ch string, opts cent
 func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Pool, ch string, opts centrifuge.MapReadStreamOptions, em emptyMeta) (centrifuge.MapStreamResult, error) {
 	sinceOffset := int64(0)
 	if opts.Filter.Since != nil {
-		sinceOffset = int64(opts.Filter.Since.Offset)
+		// Offsets are BIGINT in PostgreSQL. One more must fit too.
+		sinceOffset = int64(min(opts.Filter.Since.Offset, math.MaxInt64-1))
 	}
 
 	limit := opts.Filter.Limit
@@ -2348,17 +2350,21 @@ func (e *PostgresMapBroker) cleanupEntries(ctx context.Context) {
 			LIMIT $1
 		)) AND expires_at < NOW()`, e.names.meta))
 	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
-		`DELETE FROM %[1]s WHERE (channel, idempotency_key) IN (
-			SELECT channel, idempotency_key FROM %[1]s
+		// SKIP LOCKED: a publication may be replacing an expired row. Waiting for it
+		// could deadlock with its transaction. Locked rows can be deleted by ctid.
+		`DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(
+			SELECT ctid FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-		) AND expires_at < NOW()`, e.names.idempotency))
+			FOR UPDATE SKIP LOCKED
+		))`, e.names.idempotency))
 	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
-		`DELETE FROM %[1]s WHERE (channel, key) IN (
-			SELECT channel, key FROM %[1]s
+		`DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(
+			SELECT ctid FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-		) AND expires_at < NOW()`, e.names.removed))
+			FOR UPDATE SKIP LOCKED
+		))`, e.names.removed))
 }
 
 // cleanupExpiredBatched runs a chunked DELETE loop, pausing between batches

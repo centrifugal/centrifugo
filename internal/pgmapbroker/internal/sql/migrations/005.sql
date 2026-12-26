@@ -447,3 +447,22 @@ BEGIN
     RETURN QUERY SELECT v_id, v_offset, v_epoch, FALSE, NULL::TEXT, NULL::__DATA_TYPE__, NULL::BIGINT;
 END;
 $$ LANGUAGE plpgsql;
+
+-- Replacing a result needs UPDATE on the table: applications which publish with
+-- SQL under their own role could do with INSERT before.
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN
+        SELECT a.grantee
+        FROM pg_class c, aclexplode(c.relacl) a
+        WHERE c.oid = '__PREFIX__idempotency'::regclass AND a.grantee <> c.relowner
+        GROUP BY a.grantee
+        HAVING bool_or(a.privilege_type = 'INSERT') AND NOT bool_or(a.privilege_type = 'UPDATE')
+    LOOP
+        EXECUTE 'GRANT UPDATE ON __PREFIX__idempotency TO '
+            || CASE WHEN r.grantee = 0 THEN 'PUBLIC' ELSE r.grantee::regrole::text END;
+    END LOOP;
+END;
+$$;

@@ -71,7 +71,8 @@ func (e *PostgresStreamBroker) History(ctx context.Context, ch string, opts cent
 	}
 	sinceOffset := int64(0)
 	if opts.Filter.Since != nil {
-		sinceOffset = int64(opts.Filter.Since.Offset)
+		// Offsets are BIGINT in PostgreSQL. One more must fit too.
+		sinceOffset = int64(min(opts.Filter.Since.Offset, math.MaxInt64-1))
 	}
 	// Compute the offset window [effectiveStart, effectiveEnd]. Forward returns
 	// publications after Since (ascending); reverse returns publications before

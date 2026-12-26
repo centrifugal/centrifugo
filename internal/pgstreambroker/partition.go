@@ -78,11 +78,14 @@ func (e *PostgresStreamBroker) cleanupSupportTables(ctx context.Context) {
 			LIMIT $1
 		)) AND expires_at < NOW()`, e.names.meta))
 	e.cleanupExpiredBatched(ctx, "idempotency", fmt.Sprintf(
-		`DELETE FROM %[1]s WHERE (channel, idempotency_key) IN (
-			SELECT channel, idempotency_key FROM %[1]s
+		// SKIP LOCKED: a publication may be replacing an expired row. Waiting for it
+		// could deadlock with its transaction. Locked rows can be deleted by ctid.
+		`DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(
+			SELECT ctid FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-		) AND expires_at < NOW()`, e.names.idempotency))
+			FOR UPDATE SKIP LOCKED
+		))`, e.names.idempotency))
 }
 
 const (
