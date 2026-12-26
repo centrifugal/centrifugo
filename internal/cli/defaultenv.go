@@ -99,6 +99,10 @@ func printSortedEnvVars(knownEnvVars map[string]envconfig.VarInfo, baseNonZeroOn
 func valueToStringReflect(v reflect.Value) string {
 	switch v.Kind() {
 	case reflect.Slice, reflect.Array:
+		// A .env assignment takes one quoted value for the entire list.
+		if values, ok := v.Interface().([]string); ok {
+			return strconv.Quote(strings.Join(values, envconfig.SliceSep))
+		}
 		// Check if the element type of the slice/array is a struct
 		if v.Type().Elem().Kind() == reflect.Struct {
 			// Marshal the entire array/slice of structs to JSON
