@@ -348,10 +348,7 @@ BEGIN
     IF p_idempotency_key IS NOT NULL THEN
         INSERT INTO __PREFIX__idempotency (channel, idempotency_key, result_offset, result_epoch, result_id, expires_at)
         VALUES (p_channel, p_idempotency_key, v_offset, v_epoch, v_id, NOW() + COALESCE(p_idempotency_ttl, INTERVAL '5 minutes'))
-        -- A row here has expired (see the check above), the cleanup did not delete it yet.
-        ON CONFLICT (channel, idempotency_key) DO UPDATE SET
-            result_offset = EXCLUDED.result_offset, result_epoch = EXCLUDED.result_epoch,
-            result_id = EXCLUDED.result_id, expires_at = EXCLUDED.expires_at;
+        ON CONFLICT (channel, idempotency_key) DO NOTHING;
     END IF;
 
     -- Wake up the outbox worker of this shard: the payload is the shard id.

@@ -49,11 +49,8 @@ var postgresSchemaTemplate string
 //go:embed internal/sql/migrations/002.sql
 var schemaMigration2 string
 
-//go:embed internal/sql/migrations/003.sql
-var schemaMigration3 string
-
 // schemaVersion is the current schema version. Bump when adding migrations.
-var schemaVersion = 3
+var schemaVersion = 2
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE using the
 // same placeholders as `schema.sql` (`__PREFIX__`, `__DATA_TYPE__`,
@@ -63,7 +60,6 @@ var schemaVersion = 3
 // pgmapbroker.schemaMigrations for the full contract.
 var schemaMigrations = map[int]string{
 	2: schemaMigration2,
-	3: schemaMigration3,
 }
 
 func init() {

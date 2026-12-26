@@ -40,13 +40,10 @@ var schemaMigration3 string
 //go:embed internal/sql/migrations/004.sql
 var schemaMigration4 string
 
-//go:embed internal/sql/migrations/005.sql
-var schemaMigration5 string
-
 // schemaVersion is the current schema version. Bump when adding migrations
 // or when the schema.sql template changes in a way that requires re-running
 // the CREATE OR REPLACE on existing installs.
-var schemaVersion = 5
+var schemaVersion = 4
 
 // schemaMigrations maps target version to a migration SQL TEMPLATE. Each
 // template uses the same placeholders as `schema.sql`:
@@ -72,7 +69,6 @@ var schemaMigrations = map[int]string{
 	2: schemaMigration2,
 	3: schemaMigration3,
 	4: schemaMigration4,
-	5: schemaMigration5,
 }
 
 func init() {
@@ -2350,21 +2346,17 @@ func (e *PostgresMapBroker) cleanupEntries(ctx context.Context) {
 			LIMIT $1
 		)) AND expires_at < NOW()`, e.names.meta))
 	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
-		// SKIP LOCKED: a publication may be replacing an expired row. Waiting for it
-		// could deadlock with its transaction. Locked rows can be deleted by ctid.
-		`DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(
-			SELECT ctid FROM %[1]s
+		`DELETE FROM %[1]s WHERE (channel, idempotency_key) IN (
+			SELECT channel, idempotency_key FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		))`, e.names.idempotency))
+		)`, e.names.idempotency))
 	e.cleanupExpiredBatched(ctx, fmt.Sprintf(
-		`DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(
-			SELECT ctid FROM %[1]s
+		`DELETE FROM %[1]s WHERE (channel, key) IN (
+			SELECT channel, key FROM %[1]s
 			WHERE expires_at < NOW()
 			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		))`, e.names.removed))
+		) AND expires_at < NOW()`, e.names.removed))
 }
 
 // cleanupExpiredBatched runs a chunked DELETE loop, pausing between batches
