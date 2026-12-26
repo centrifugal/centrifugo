@@ -38,6 +38,11 @@ var (
 var (
 	ConsumerProcessedTotal *prometheus.CounterVec
 	ConsumerErrorsTotal    *prometheus.CounterVec
+
+	// ConsumerKafkaPartitionLag is the Kafka consumer lag per topic partition:
+	// the high watermark of the latest fetch minus the next offset to process.
+	// Series are removed when a partition is revoked.
+	ConsumerKafkaPartitionLag *prometheus.GaugeVec
 )
 
 // Shared poll proxy metrics - exported for use by proxy package

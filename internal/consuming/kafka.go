@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/api"
@@ -511,14 +512,17 @@ func (c *KafkaConsumer) pollUntilFatal(ctx context.Context) error {
 			pausedTopicPartitions := map[topicPartition]struct{}{}
 
 			fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-				if len(p.Records) == 0 {
-					return
-				}
-
 				tp := topicPartition{p.Topic, p.Partition}
 
 				consumer := c.consumers[tp]
 				if consumer == nil {
+					return
+				}
+
+				// Track lag from every fetch, including empty ones.
+				consumer.observeFetch(p)
+
+				if len(p.Records) == 0 {
 					return
 				}
 
@@ -618,20 +622,7 @@ func (c *KafkaConsumer) assigned(ctx context.Context, cl *kgo.Client, assigned m
 	for topic, partitions := range assigned {
 		for _, partition := range partitions {
 			partitionCtx, cancel := context.WithCancel(ctx)
-			pc := &partitionConsumer{
-				partitionCtx: partitionCtx,
-				cancelFunc:   cancel,
-				dispatcher:   c.dispatcher,
-				cl:           cl,
-				topic:        topic,
-				partition:    partition,
-				config:       c.config,
-				name:         c.name,
-				common:       c.common,
-
-				done:  make(chan struct{}),
-				queue: newUnboundedQueue(),
-			}
+			pc := newPartitionConsumer(partitionCtx, cancel, c, cl, topic, partition)
 			c.consumers[topicPartition{topic, partition}] = pc
 			go pc.consume()
 		}
@@ -691,6 +682,12 @@ func (c *KafkaConsumer) killConsumers(lost map[string][]int32) {
 		go func() { <-pc.done; wg.Done() }()
 	}
 	wg.Wait()
+	// The partition consumers are stopped now and cannot publish again: drop
+	// their lag series so metric cardinality follows the current assignment
+	// instead of leaking one series per partition the node ever consumed.
+	for _, pc := range pcs {
+		metrics.DeleteConsumerKafkaPartitionLag(pc.name, pc.topic, pc.partition)
+	}
 }
 
 type partitionConsumer struct {
@@ -706,6 +703,77 @@ type partitionConsumer struct {
 
 	done  chan struct{}
 	queue *unboundedQueue
+
+	// Lag tracking. highWatermark is the high watermark of the latest fetch for
+	// this partition, nextOffset the offset of the next record to process, -1
+	// while the partition position is unknown (before the first fetch). The poll
+	// loop stores the high watermark, the consuming goroutine stores nextOffset,
+	// hence atomics. Their difference is the lag exposed in metrics.
+	highWatermark atomic.Int64
+	nextOffset    atomic.Int64
+}
+
+func newPartitionConsumer(
+	partitionCtx context.Context,
+	cancelFunc context.CancelFunc,
+	consumer *KafkaConsumer,
+	cl *kgo.Client,
+	topic string,
+	partition int32,
+) *partitionConsumer {
+	pc := &partitionConsumer{
+		partitionCtx: partitionCtx,
+		cancelFunc:   cancelFunc,
+		dispatcher:   consumer.dispatcher,
+		cl:           cl,
+		topic:        topic,
+		partition:    partition,
+		config:       consumer.config,
+		name:         consumer.name,
+		common:       consumer.common,
+
+		done:  make(chan struct{}),
+		queue: newUnboundedQueue(),
+	}
+	// The position is unknown until the first fetch, which seeds it.
+	pc.nextOffset.Store(-1)
+	return pc
+}
+
+// observeFetch records the high watermark of a fetch response and publishes the
+// resulting lag. It is called for every fetched partition, including fetches
+// without records: a caught up partition must keep reporting zero lag.
+func (pc *partitionConsumer) observeFetch(fetch kgo.FetchTopicPartition) {
+	if fetch.HighWatermark < 0 {
+		// The broker returned an error for this partition, so the response
+		// carries no usable high watermark.
+		return
+	}
+	pc.highWatermark.Store(fetch.HighWatermark)
+	// Seed the position on the first fetch of the partition: the first fetched
+	// record, or the high watermark when nothing was fetched (the partition is
+	// then at its end). A consumer starting from a non-zero offset therefore
+	// reports the lag it really has instead of pretending to be caught up.
+	next := fetch.HighWatermark
+	if len(fetch.Records) > 0 {
+		next = fetch.Records[0].Offset
+	}
+	pc.nextOffset.CompareAndSwap(-1, next)
+	pc.publishLag()
+}
+
+// publishLag publishes the number of records between the next offset to process
+// and the high watermark of the latest fetch.
+func (pc *partitionConsumer) publishLag() {
+	next := pc.nextOffset.Load()
+	if next < 0 {
+		return // No fetch yet, the position is unknown.
+	}
+	var lag uint64
+	if highWatermark := pc.highWatermark.Load(); highWatermark > next {
+		lag = uint64(highWatermark - next)
+	}
+	metrics.SetConsumerKafkaPartitionLag(pc.name, pc.topic, pc.partition, lag)
 }
 
 func getUint64HeaderValue(record *kgo.Record, headerKey string) (uint64, error) {
@@ -812,6 +880,9 @@ func (pc *partitionConsumer) processRecord(ctx context.Context, record *kgo.Reco
 }
 
 func (pc *partitionConsumer) processRecords(records []*kgo.Record) {
+	// Publish once per batch: nextOffset is stored per record, and the gauge is
+	// set from it when the batch is done.
+	defer pc.publishLag()
 	for _, record := range records {
 		select {
 		case <-pc.partitionCtx.Done():
@@ -831,6 +902,7 @@ func (pc *partitionConsumer) processRecords(records []*kgo.Record) {
 					pc.common.log.Trace().Str("topic", record.Topic).Int32("partition", record.Partition).Int64("offset", record.Offset).Msg("record processed")
 				}
 				metrics.ConsumerProcessedTotal.WithLabelValues(pc.name).Inc()
+				pc.nextOffset.Store(record.Offset + 1)
 				pc.cl.MarkCommitRecords(record)
 				break
 			}
