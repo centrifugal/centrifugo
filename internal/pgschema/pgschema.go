@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
+	"regexp"
 	"time"
 	"unicode"
 
@@ -240,6 +241,29 @@ func RetrySchemaExec(ctx context.Context, exec func(ctx context.Context) error) 
 		}
 	}
 	return err
+}
+
+var ddlObjectRe = regexp.MustCompile(`(?im)^CREATE\s+(?:UNIQUE\s+)?\w+\s+IF\s+NOT\s+EXISTS\s+(\S+)`)
+
+// DDLObjectsExist reports whether all tables and indexes which the rendered DDL
+// creates exist. An upgrade must not run the DDL then: CREATE INDEX IF NOT EXISTS
+// locks the table against writes even if the index exists, and a batch with
+// several of them can deadlock with live publications.
+func DDLObjectsExist(ctx context.Context, q querier, ddl string) (bool, error) {
+	matches := ddlObjectRe.FindAllStringSubmatch(ddl, -1)
+	if len(matches) == 0 {
+		return false, nil
+	}
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		names = append(names, m[1])
+	}
+	var exist bool
+	err := q.QueryRow(ctx, `SELECT bool_and(to_regclass(name) IS NOT NULL) FROM unnest($1::text[]) AS name`, names).Scan(&exist)
+	if err != nil {
+		return false, fmt.Errorf("check schema objects: %w", err)
+	}
+	return exist, nil
 }
 
 // schemaExecBackoff returns the delay before the attempt after this one:

@@ -24,7 +24,7 @@ The PostgreSQL MapBroker lives in Centrifugo at `internal/pgmapbroker/`.
 - Version is stored in `cf_map_schema_version` (and `cf_binary_map_schema_version`).
 - On startup: if version matches and a probe query succeeds, all DDL is skipped (fast path).
 - Fresh installs: DDL creates latest schema, version set to current. Migrations are skipped.
-- Upgrades: migrations run in order from `dbVersion+1` to `schemaVersion`, then DDL is re-applied (idempotent).
+- Upgrades: migrations run in order from `dbVersion+1` to `schemaVersion`, then functions are re-created, and tables and indexes if one of them is missing: the DDL locks tables and could deadlock with live publications. Other changes of the DDL, such as `ALTER TABLE ... SET`, need a migration.
 - Everything but the fast path runs under a Postgres advisory lock, so nodes starting together create or upgrade the schema one after another.
 
 ## Rolling deploy rules

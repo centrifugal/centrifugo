@@ -5,6 +5,7 @@ package pgstreambroker
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"strings"
@@ -2039,5 +2040,41 @@ func TestPostgresStreamBroker_HistoryReverseSince(t *testing.T) {
 	for _, offset := range []uint64{math.MaxInt64 - 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
 		require.Equal(t, 5, read(offset, true), "since %d", offset)
 		require.Zero(t, read(offset, false), "since %d", offset)
+	}
+}
+
+// Live publications go on during an upgrade: they lock tables one by one, as the
+// schema DDL does with indexes even if they exist, so the two could deadlock. The
+// DDL must run only if an object is missing. Not parallel: changes the migrations.
+func TestPostgresStreamBroker_EnsureSchema_UpgradeDoesNotLockTables(t *testing.T) {
+	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{})
+	ctx := context.Background()
+	version, migrations := schemaVersion, schemaMigrations
+	t.Cleanup(func() { schemaVersion, schemaMigrations = version, migrations })
+	upgrade := func() error {
+		schemaVersion++
+		schemaMigrations = maps.Clone(schemaMigrations)
+		schemaMigrations[schemaVersion] = "SELECT 1"
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return e.EnsureSchema(ctx)
+	}
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => 'k')")
+	require.NoError(t, err)
+	require.NoError(t, upgrade(), "the upgrade waits for a publication")
+	require.NoError(t, tx.Commit(ctx))
+
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		index := prefix + "idempotency_expires_idx"
+		_, err = e.pool.Exec(ctx, "DROP INDEX "+index)
+		require.NoError(t, err)
+		require.NoError(t, upgrade())
+		var exists bool
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", index).Scan(&exists))
+		require.True(t, exists, index)
 	}
 }
