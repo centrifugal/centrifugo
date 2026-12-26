@@ -311,7 +311,8 @@ func (c *PostgresController) EnsureSchema(ctx context.Context) error {
 	// AND the DDL below run under pgschema.AcquireMigrationLock (a migration
 	// running while another node's DDL creates the same functions fails), with
 	// pgschema.ApplyMigrationInTx per version and a single MigrationVariant
-	// (controller has just one prefix), before the DDL render below. Migration
+	// (controller has just one prefix), before the DDL render below, which an
+	// upgrade runs only if pgschema.DDLObjectsExist reports false. Migration
 	// SQL should use the same __PREFIX__ placeholder as the schema template
 	// so it works with any user-configured TablePrefix.
 

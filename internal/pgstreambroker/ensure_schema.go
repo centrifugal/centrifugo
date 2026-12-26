@@ -92,8 +92,8 @@ func (e *PostgresStreamBroker) migrationVariants(template string) []pgschema.Mig
 //  5. Run pending migrations BEFORE DDL, each in its own transaction with
 //     atomic schema_version bump.
 //  6. Render and run DDL for both variants (CREATE OR REPLACE picks up the
-//     latest function bodies; CREATE TABLE IF NOT EXISTS is a no-op when
-//     migrations have already brought the shape current).
+//     latest function bodies; an upgrade runs the tables and indexes of a
+//     variant only if one is missing, see pgschema.DDLObjectsExist).
 //  7. Reconcile shard_lock; verify partitioned shape; pre-create partitions.
 //  8. Final schema_version write — fatal on failure.
 func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
@@ -141,11 +141,22 @@ func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
 	binarySQL := renderSchema(e.names.binaryPrefix, true)
 	jsonbDDL, jsonbFuncs := splitSchemaSQL(jsonbSQL)
 	binaryDDL, binaryFuncs := splitSchemaSQL(binarySQL)
-	for _, sql := range []string{jsonbDDL, binaryDDL, jsonbFuncs, binaryFuncs} {
-		if sql == "" {
-			continue
+	for _, ddl := range []string{jsonbDDL, binaryDDL} {
+		if !isFresh {
+			exist, err := pgschema.DDLObjectsExist(ctx, e.pool, ddl)
+			if err != nil {
+				return err
+			}
+			if exist {
+				continue
+			}
 		}
-		if err := e.execSchemaWithRetry(ctx, sql); err != nil {
+		if err := e.execSchemaWithRetry(ctx, ddl); err != nil {
+			return err
+		}
+	}
+	for _, funcs := range []string{jsonbFuncs, binaryFuncs} {
+		if err := e.execSchemaWithRetry(ctx, funcs); err != nil {
 			return err
 		}
 	}

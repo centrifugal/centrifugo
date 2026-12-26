@@ -5,6 +5,9 @@ package pgmapbroker
 import (
 	"context"
 	"fmt"
+	"maps"
+	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -4896,4 +4899,100 @@ func useBaselineSchema(t *testing.T) {
 	version, migrations := schemaVersion, schemaMigrations
 	schemaVersion, schemaMigrations = 1, map[int]string{}
 	t.Cleanup(func() { schemaVersion, schemaMigrations = version, migrations })
+}
+
+func TestPostgresMapBroker_ReadStreamReverseSince(t *testing.T) {
+	t.Parallel()
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	for range 5 {
+		_, err := e.Publish(ctx, "ch", "k", centrifuge.MapPublishOptions{Data: []byte("{}")})
+		require.NoError(t, err)
+	}
+	for since, want := range [][]uint64{
+		nil, nil, {1}, {2, 1}, {3, 2, 1}, {4, 3, 2, 1},
+		// Above the top.
+		{5, 4, 3, 2, 1}, {5, 4, 3, 2, 1}, {5, 4, 3, 2, 1},
+	} {
+		res, err := e.ReadStream(ctx, "ch", centrifuge.MapReadStreamOptions{Filter: centrifuge.StreamFilter{
+			Since: &centrifuge.StreamPosition{Offset: uint64(since)}, Limit: -1, Reverse: true,
+		}})
+		require.NoError(t, err)
+		require.Equal(t, uint64(5), res.Position.Offset)
+		var got []uint64
+		for _, pub := range res.Publications {
+			got = append(got, pub.Offset)
+		}
+		require.Equal(t, want, got, "since %d", since)
+	}
+	// Offsets which don't fit into BIGINT, or almost.
+	read := func(offset uint64, reverse bool) int {
+		since := &centrifuge.StreamPosition{Offset: offset}
+		res, err := e.ReadStream(ctx, "ch", centrifuge.MapReadStreamOptions{Filter: centrifuge.StreamFilter{Since: since, Limit: -1, Reverse: reverse}})
+		require.NoError(t, err)
+		return len(res.Publications)
+	}
+	for _, offset := range []uint64{math.MaxInt64 - 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+		require.Equal(t, 5, read(offset, true), "since %d", offset)
+		require.Zero(t, read(offset, false), "since %d", offset)
+	}
+}
+
+// A read allocates for the publications it returns, not for its limit, which
+// comes from the server API. Not parallel: it measures allocations.
+func TestPostgresMapBroker_ReadStreamLargeLimitAllocs(t *testing.T) {
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	mapPublish(t, e, "ch", "k")
+	for name, filter := range map[string]centrifuge.StreamFilter{
+		"since": {Limit: 1_000_000, Since: &centrifuge.StreamPosition{}},
+		// Read in a transaction, see readStreamTx.
+		"reverse": {Limit: 1_000_000, Reverse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			res, err := e.ReadStream(ctx, "ch", centrifuge.MapReadStreamOptions{Filter: filter})
+			runtime.ReadMemStats(&after)
+			require.NoError(t, err)
+			require.Len(t, res.Publications, 1)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(10<<20))
+		})
+	}
+}
+
+// Live publications go on during an upgrade: they lock tables one by one, as the
+// schema DDL does with indexes even if they exist, so the two could deadlock. The
+// DDL must run only if an object is missing. Not parallel: changes the migrations.
+func TestPostgresMapBroker_EnsureSchema_UpgradeDoesNotLockTables(t *testing.T) {
+	e := newMapEpochBroker(t, recoverableMap, centrifuge.Config{})
+	ctx := context.Background()
+	version, migrations := schemaVersion, schemaMigrations
+	t.Cleanup(func() { schemaVersion, schemaMigrations = version, migrations })
+	upgrade := func() error {
+		schemaVersion++
+		schemaMigrations = maps.Clone(schemaMigrations)
+		schemaMigrations[schemaVersion] = "SELECT 1"
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return e.EnsureSchema(ctx)
+	}
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', 'k', '{}', p_idempotency_key => 'k')")
+	require.NoError(t, err)
+	require.NoError(t, upgrade(), "the upgrade waits for a publication")
+	require.NoError(t, tx.Commit(ctx))
+
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		index := prefix + "idempotency_expires_idx"
+		_, err = e.pool.Exec(ctx, "DROP INDEX "+index)
+		require.NoError(t, err)
+		require.NoError(t, upgrade())
+		var exists bool
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", index).Scan(&exists))
+		require.True(t, exists, index)
+	}
 }

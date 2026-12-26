@@ -641,3 +641,29 @@ func TestAcquireMigrationLock_ReleaseUnlocksPoolConnection(t *testing.T) {
 	require.NoError(t, err)
 	release2()
 }
+
+func TestDDLObjectsExist(t *testing.T) {
+	pool, prefix := newTestPool(t)
+	ctx := context.Background()
+	ddl := fmt.Sprintf(`
+-- CREATE TABLE IF NOT EXISTS in_a_comment
+CREATE TABLE IF NOT EXISTS %[1]sschema_version (id INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS %[1]sidx
+    ON %[1]sschema_version (schema_version);`, prefix)
+	check := func(want bool) {
+		t.Helper()
+		exist, err := DDLObjectsExist(ctx, pool, ddl)
+		require.NoError(t, err)
+		require.Equal(t, want, exist)
+	}
+	check(false)
+	createVersionTable(t, pool, prefix, 1)
+	check(false) // No index.
+	_, err := pool.Exec(ctx, ddl)
+	require.NoError(t, err)
+	check(true)
+
+	exist, err := DDLObjectsExist(ctx, pool, "SELECT 1")
+	require.NoError(t, err)
+	require.False(t, exist)
+}

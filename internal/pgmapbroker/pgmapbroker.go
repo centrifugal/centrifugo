@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -901,16 +902,28 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 
 	// 7. Render and run DDL for both variants. Fresh install creates
 	//    everything at the latest shape; upgrade is idempotent and picks up
-	//    new functions / indexes from schema.sql.
+	//    new functions from schema.sql. An upgrade runs the DDL of a variant
+	//    only if a table or index is missing, see pgschema.DDLObjectsExist.
 	jsonbSQL := renderSchema(e.names.jsonbPrefix, false)
 	binarySQL := renderSchema(e.names.binaryPrefix, true)
 	jsonbDDL, jsonbFuncs := splitSchemaSQL(jsonbSQL)
 	binaryDDL, binaryFuncs := splitSchemaSQL(binarySQL)
-	for _, sql := range []string{jsonbDDL, binaryDDL, jsonbFuncs, binaryFuncs} {
-		if sql == "" {
-			continue
+	for _, ddl := range []string{jsonbDDL, binaryDDL} {
+		if !isFresh {
+			exist, err := pgschema.DDLObjectsExist(ctx, e.pool, ddl)
+			if err != nil {
+				return err
+			}
+			if exist {
+				continue
+			}
 		}
-		if err := e.execSchemaWithRetry(ctx, sql); err != nil {
+		if err := e.execSchemaWithRetry(ctx, ddl); err != nil {
+			return err
+		}
+	}
+	for _, funcs := range []string{jsonbFuncs, binaryFuncs} {
+		if err := e.execSchemaWithRetry(ctx, funcs); err != nil {
 			return err
 		}
 	}
@@ -1553,7 +1566,8 @@ func (e *PostgresMapBroker) ReadStream(ctx context.Context, ch string, opts cent
 func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Pool, ch string, opts centrifuge.MapReadStreamOptions, em emptyMeta) (centrifuge.MapStreamResult, error) {
 	sinceOffset := int64(0)
 	if opts.Filter.Since != nil {
-		sinceOffset = int64(opts.Filter.Since.Offset)
+		// Offsets are BIGINT in PostgreSQL. One more must fit too.
+		sinceOffset = int64(min(opts.Filter.Since.Offset, math.MaxInt64-1))
 	}
 
 	limit := opts.Filter.Limit
@@ -1661,7 +1675,7 @@ func (e *PostgresMapBroker) readStreamPage(ctx context.Context, pool *pgxpool.Po
 		return centrifuge.MapStreamResult{}, err
 	}
 
-	allocHint := limit
+	allocHint := min(limit, 1001)
 	if unlimited {
 		allocHint = 64
 	}
@@ -1738,7 +1752,7 @@ func (e *PostgresMapBroker) readStreamTx(ctx context.Context, pool *pgxpool.Pool
 	}
 	defer rows.Close()
 
-	allocHint := limit
+	allocHint := min(limit, 1001)
 	if unlimited {
 		allocHint = 64
 	}

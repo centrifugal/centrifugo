@@ -5,6 +5,8 @@ package pgstreambroker
 import (
 	"context"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -1816,7 +1818,6 @@ func TestPostgresStreamBroker_History_FiltersDeadEpoch(t *testing.T) {
 	// Reverse read enforces the predicate too.
 	pubs, _, err = e.History(context.Background(), channel, centrifuge.HistoryOptions{
 		Filter: centrifuge.HistoryFilter{
-			Since:   &centrifuge.StreamPosition{Offset: 0},
 			Limit:   100,
 			Reverse: true,
 		},
@@ -2002,5 +2003,78 @@ func TestPostgresStreamBroker_DeltaDelivery(t *testing.T) {
 				require.Equal(t, p.prev, string(got.prev), p.data)
 			}
 		})
+	}
+}
+
+func TestPostgresStreamBroker_HistoryReverseSince(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newTestPostgresStreamBroker(t)
+	ctx := context.Background()
+	for range 5 {
+		_, err := e.Publish(ctx, "ch", []byte("{}"), centrifuge.PublishOptions{HistoryTTL: time.Minute, HistorySize: 10})
+		require.NoError(t, err)
+	}
+	for since, want := range [][]uint64{
+		nil, nil, {1}, {2, 1}, {3, 2, 1}, {4, 3, 2, 1},
+		// Above the top.
+		{5, 4, 3, 2, 1}, {5, 4, 3, 2, 1}, {5, 4, 3, 2, 1},
+	} {
+		pubs, sp, err := e.History(ctx, "ch", centrifuge.HistoryOptions{Filter: centrifuge.HistoryFilter{
+			Since: &centrifuge.StreamPosition{Offset: uint64(since)}, Limit: -1, Reverse: true,
+		}})
+		require.NoError(t, err)
+		require.Equal(t, uint64(5), sp.Offset)
+		var got []uint64
+		for _, pub := range pubs {
+			got = append(got, pub.Offset)
+		}
+		require.Equal(t, want, got, "since %d", since)
+	}
+	// Offsets which don't fit into BIGINT, or almost.
+	read := func(offset uint64, reverse bool) int {
+		since := &centrifuge.StreamPosition{Offset: offset}
+		pubs, _, err := e.History(ctx, "ch", centrifuge.HistoryOptions{Filter: centrifuge.HistoryFilter{Since: since, Limit: -1, Reverse: reverse}})
+		require.NoError(t, err)
+		return len(pubs)
+	}
+	for _, offset := range []uint64{math.MaxInt64 - 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+		require.Equal(t, 5, read(offset, true), "since %d", offset)
+		require.Zero(t, read(offset, false), "since %d", offset)
+	}
+}
+
+// Live publications go on during an upgrade: they lock tables one by one, as the
+// schema DDL does with indexes even if they exist, so the two could deadlock. The
+// DDL must run only if an object is missing. Not parallel: changes the migrations.
+func TestPostgresStreamBroker_EnsureSchema_UpgradeDoesNotLockTables(t *testing.T) {
+	e, _ := newEpochTestNode(t, PostgresStreamBrokerConfig{})
+	ctx := context.Background()
+	version, migrations := schemaVersion, schemaMigrations
+	t.Cleanup(func() { schemaVersion, schemaMigrations = version, migrations })
+	upgrade := func() error {
+		schemaVersion++
+		schemaMigrations = maps.Clone(schemaMigrations)
+		schemaMigrations[schemaVersion] = "SELECT 1"
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return e.EnsureSchema(ctx)
+	}
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT * FROM "+e.names.publish+"('ch', '{}', p_idempotency_key => 'k')")
+	require.NoError(t, err)
+	require.NoError(t, upgrade(), "the upgrade waits for a publication")
+	require.NoError(t, tx.Commit(ctx))
+
+	for _, prefix := range []string{e.names.jsonbPrefix, e.names.binaryPrefix} {
+		index := prefix + "idempotency_expires_idx"
+		_, err = e.pool.Exec(ctx, "DROP INDEX "+index)
+		require.NoError(t, err)
+		require.NoError(t, upgrade())
+		var exists bool
+		require.NoError(t, e.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", index).Scan(&exists))
+		require.True(t, exists, index)
 	}
 }
