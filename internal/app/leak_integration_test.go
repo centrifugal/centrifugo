@@ -12,6 +12,8 @@ import (
 
 	"cloud.google.com/go/pubsub/v2"
 	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	iggyclient "github.com/apache/iggy/foreign/go/client"
+	iggcon "github.com/apache/iggy/foreign/go/contracts"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -33,6 +35,7 @@ const (
 	integrationKafka    = "localhost:29092"
 	integrationNATS     = "nats://localhost:4222"
 	integrationRedis    = "localhost:6379"
+	integrationIggy     = "iggy://iggy:iggy@localhost:8090"
 	integrationPubSub   = "localhost:8085"
 	integrationSQS      = "http://localhost:4566"
 	integrationProject  = "test-project"
@@ -166,6 +169,41 @@ func TestIntegrationLifecycleNatsJetStreamConsumerNoLeaks(t *testing.T) {
 			msg.Header.Set("centrifugo-method", "publish")
 			msg.Data = []byte(publishCommandValue)
 			_, err := js.PublishMsg(msg)
+			require.NoError(t, err)
+		})
+}
+
+func TestIntegrationLifecycleIggyConsumerNoLeaks(t *testing.T) {
+	defer goleak.VerifyNone(t, leakOptions()...)
+	options, err := iggyclient.ParseConnectionString(integrationIggy)
+	require.NoError(t, err)
+	client, err := iggyclient.NewIggyClient(iggyclient.WithTcp(options...))
+	require.NoError(t, err)
+	defer func() { _ = client.Close() }()
+	ctx := context.Background()
+	require.NoError(t, client.Connect(ctx))
+	stream := "leak-" + uuid.NewString()
+	streamID, err := iggcon.NewIdentifier(stream)
+	require.NoError(t, err)
+	topicID, err := iggcon.NewIdentifier("topic")
+	require.NoError(t, err)
+	_, err = client.CreateStream(ctx, stream, nil)
+	require.NoError(t, err)
+	defer func() { _ = client.DeleteStream(ctx, streamID) }()
+	partitions := uint32(1)
+	_, err = client.CreateTopic(ctx, streamID, "topic", &iggcon.TopicOptions{PartitionsCount: &partitions})
+	require.NoError(t, err)
+	runTwice(t, integrationConfig(`"consumers": [{"name": "iggy", "type": "iggy", "enabled": true,
+		"iggy": {"connection_string": "`+integrationIggy+`", "stream": "`+stream+`", "topics": ["topic"],
+		"consumer_group": "leak"}}]`),
+		func(t *testing.T) {
+			key, err := iggcon.NewHeaderKeyString("centrifugo-method")
+			require.NoError(t, err)
+			msg, err := iggcon.NewIggyMessage([]byte(publishCommandValue), iggcon.WithUserHeaders([]iggcon.HeaderEntry{
+				{Key: key, Value: iggcon.HeaderValue{Kind: iggcon.String, Value: []byte("publish")}},
+			}))
+			require.NoError(t, err)
+			_, err = client.SendMessages(ctx, streamID, topicID, iggcon.PartitionId(0), []iggcon.IggyMessage{msg})
 			require.NoError(t, err)
 		})
 }
