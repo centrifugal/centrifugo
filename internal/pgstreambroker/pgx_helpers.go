@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/centrifugal/centrifugo/v6/internal/convert"
 )
@@ -133,6 +134,37 @@ func pgRawJSONBBytes(a *byteArena, b []byte, format int16) []byte {
 
 // pgColFormats holds per-column wire format codes extracted from pgx rows.
 type pgColFormats []int16
+
+// pgEpochDeltaUsec is the difference in microseconds between the Unix epoch
+// (1970-01-01) and the PostgreSQL epoch (2000-01-01).
+const pgEpochDeltaUsec = 946684800_000_000
+
+// pgRawTimestampMillis parses a pgx TIMESTAMPTZ value as Unix milliseconds.
+// Binary wire format: 8-byte big-endian int64 = microseconds since PG epoch (2000-01-01 UTC).
+// Text wire format: parsed with time.Parse. Returns 0 for nil input.
+func pgRawTimestampMillis(b []byte, format int16) int64 {
+	if b == nil {
+		return 0
+	}
+	if format == pgTextFormat {
+		// PostgreSQL renders timestamptz with a variable-width zone offset - hour
+		// only ("+00"), hour:minute ("+05:30"), or the rare hour:minute:second - so
+		// no single Go layout matches all of them.
+		s := convert.BytesToString(b)
+		for _, layout := range []string{
+			"2006-01-02 15:04:05.999999-07",
+			"2006-01-02 15:04:05.999999-07:00",
+			"2006-01-02 15:04:05.999999-07:00:00",
+		} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return t.UnixMilli()
+			}
+		}
+		return 0
+	}
+	usec := int64(binary.BigEndian.Uint64(b))
+	return (usec + pgEpochDeltaUsec) / 1000
+}
 
 // pgRawJSONBMap parses a JSONB value into a map[string]string.
 func pgRawJSONBMap(b []byte) map[string]string {
