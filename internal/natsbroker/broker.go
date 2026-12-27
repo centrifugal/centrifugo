@@ -42,6 +42,8 @@ type NatsBroker struct {
 	eventHandler        centrifuge.BrokerEventHandler
 	controlEventHandler centrifuge.ControlEventHandler
 	clientChannelPrefix string
+	controlSubject      string
+	nodeSubjectPrefix   string
 	rawModeReplacer     *strings.Replacer
 	rawModeDataCheck    func(channel string, data []byte) error
 }
@@ -56,6 +58,8 @@ func New(n *centrifuge.Node, conf Config) (*NatsBroker, error) {
 		config:              conf,
 		subs:                make(map[channelID]subWrapper),
 		clientChannelPrefix: conf.Prefix + ".client.",
+		controlSubject:      conf.Prefix + ".control",
+		nodeSubjectPrefix:   conf.Prefix + ".node.",
 	}
 	if conf.RawMode.Enabled {
 		log.Info().Str("raw_mode_prefix", conf.RawMode.Prefix).Msg("raw mode of Nats enabled")
@@ -80,11 +84,11 @@ func (b *NatsBroker) SetRawModeDataCheck(check func(channel string, data []byte)
 }
 
 func (b *NatsBroker) controlChannel() channelID {
-	return channelID(b.config.Prefix + ".control")
+	return channelID(b.controlSubject)
 }
 
 func (b *NatsBroker) nodeChannel(nodeID string) channelID {
-	return channelID(b.config.Prefix + ".node." + nodeID)
+	return channelID(b.nodeSubjectPrefix + nodeID)
 }
 
 func (b *NatsBroker) clientChannel(ch string) channelID {
@@ -95,6 +99,23 @@ func (b *NatsBroker) clientChannel(ch string) channelID {
 		return channelID(b.config.RawMode.Prefix + ch)
 	}
 	return channelID(b.clientChannelPrefix + ch)
+}
+
+// isInternalSubject tells whether the subject is one nodes use to exchange
+// control messages.
+//
+// TODO: v7: add a separate Nats controller (controller.type "nats") with its own
+// connection options and a required prefix (no default), and require an explicit
+// controller in raw mode. The controller may still use the same Nats as the broker,
+// so keep this check, for the prefix of the controller.
+func (b *NatsBroker) isInternalSubject(subject string) bool {
+	return subject == b.controlSubject || strings.HasPrefix(subject, b.nodeSubjectPrefix)
+}
+
+// isInternalChannel tells whether the channel maps to an internal subject. Only
+// possible in raw mode, which has no namespace to separate channels from them.
+func (b *NatsBroker) isInternalChannel(ch string) bool {
+	return b.config.RawMode.Enabled && b.isInternalSubject(string(b.clientChannel(ch)))
 }
 
 func (b *NatsBroker) initConnection() error {
@@ -164,6 +185,9 @@ func (b *NatsBroker) Close(_ context.Context) error {
 }
 
 func (b *NatsBroker) IsSupportedSubscribeChannel(ch string) bool {
+	if b.isInternalChannel(ch) {
+		return false
+	}
 	if b.config.AllowWildcards {
 		return true
 	}
@@ -174,6 +198,9 @@ func (b *NatsBroker) IsSupportedSubscribeChannel(ch string) bool {
 }
 
 func (b *NatsBroker) IsSupportedPublishChannel(ch string) bool {
+	if b.isInternalChannel(ch) {
+		return false
+	}
 	if strings.Contains(ch, "*") || strings.Contains(ch, ">") {
 		return false
 	}
@@ -183,7 +210,7 @@ func (b *NatsBroker) IsSupportedPublishChannel(ch string) bool {
 // Publish - see Broker interface description.
 func (b *NatsBroker) Publish(ctx context.Context, ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
 	if !b.IsSupportedPublishChannel(ch) {
-		// Do not support wildcard subscriptions.
+		// Wildcards and internal subjects are not supported.
 		return centrifuge.PublishResult{}, centrifuge.ErrorBadRequest
 	}
 	if b.config.RawMode.Enabled {
@@ -241,7 +268,7 @@ const epochTagsKey = "__centrifugo_epoch"
 
 func (b *NatsBroker) PublishWithStreamPosition(ch string, data []byte, opts centrifuge.PublishOptions, sp centrifuge.StreamPosition) error {
 	if !b.IsSupportedPublishChannel(ch) {
-		// Do not support wildcard subscriptions.
+		// Wildcards and internal subjects are not supported.
 		return centrifuge.ErrorBadRequest
 	}
 	if b.config.RawMode.Enabled {
@@ -293,6 +320,11 @@ func (b *NatsBroker) RemoveHistory(ctx context.Context, _ string) error {
 
 func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.Subscription) {
 	if b.config.RawMode.Enabled {
+		if b.isInternalSubject(subject) {
+			// A wildcard subscription may match internal subjects too: control
+			// messages must not be delivered to subscribers.
+			return
+		}
 		b.subsMu.RLock()
 		subWrap, ok := b.subs[channelID(sub.Subject)]
 		b.subsMu.RUnlock()
@@ -369,7 +401,7 @@ func (b *NatsBroker) handleControl(m *nats.Msg) {
 func (b *NatsBroker) Subscribe(channels ...string) error {
 	for _, ch := range channels {
 		if !b.IsSupportedSubscribeChannel(ch) {
-			// Do not support wildcard subscriptions.
+			// Internal subjects, and wildcards unless allowed, are not supported.
 			return centrifuge.ErrorBadRequest
 		}
 		clientChannel := b.clientChannel(ch)
