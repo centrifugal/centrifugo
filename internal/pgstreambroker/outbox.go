@@ -136,7 +136,7 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 ) (int, int64, error) {
 	query := fmt.Sprintf(`
 		SELECT id, shard_id, channel, channel_offset, epoch, kind, data, tags,
-		       client_id, user_id, conn_info, chan_info, prev_data
+		       client_id, user_id, conn_info, chan_info, prev_data, created_at
 		  FROM %s
 		 WHERE id > $1 AND shard_id = ANY($2)
 		 ORDER BY id
@@ -186,7 +186,7 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 		// Column order:
 		// 0 id, 1 shard_id, 2 channel, 3 channel_offset, 4 epoch, 5 kind,
 		// 6 data, 7 tags, 8 client_id, 9 user_id, 10 conn_info, 11 chan_info,
-		// 12 prev_data
+		// 12 prev_data, 13 created_at
 		id := pgRawInt64(raw[0], fmts[0])
 		channel := pgRawString(&arena, raw[2])
 		channelOffset := pgRawUint64(raw[3], fmts[3])
@@ -208,6 +208,8 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 			p.Epoch = epoch
 			p.Data = e.rawDataBytes(&arena, raw[6], fmts[6])
 			p.Tags = pgRawJSONBMap(raw[7])
+			// Start time of the publishing transaction, by the clock of PostgreSQL.
+			p.Time = pgRawTimestampMillis(raw[13], fmts[13])
 			entry.prevData = e.rawDataBytes(&arena, raw[12], fmts[12])
 			if raw[8] != nil {
 				infoBacking = append(infoBacking, centrifuge.ClientInfo{
