@@ -208,6 +208,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unknown map broker type: %s", c.MapBroker.Type)
 	}
 
+	if err := c.validatePresenceOrdered(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
