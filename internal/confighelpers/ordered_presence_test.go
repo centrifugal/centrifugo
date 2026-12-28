@@ -14,11 +14,11 @@ func TestSetOrderedPresence(t *testing.T) {
 	check := func(string) bool { return true }
 	standalone := []*centrifuge.RedisShard{{}}
 
-	conf := centrifuge.RedisPresenceManagerConfig{Shards: standalone}
+	conf := centrifuge.RedisPresenceManagerConfig{Shards: standalone, LeaveOnExpire: true}
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{Check: check, Configured: true}))
 	require.NotNil(t, conf.OrderedPresence)
 
-	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone}
+	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone, LeaveOnExpire: true}
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{Check: check}))
 	require.NotNil(t, conf.OrderedPresence, "on where available: a reload may turn presence_ordered on")
 
@@ -29,8 +29,15 @@ func TestSetOrderedPresence(t *testing.T) {
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{Check: check}))
 	require.Nil(t, conf.OrderedPresence)
 
-	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone}
+	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone, LeaveOnExpire: true}
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{}))
+	require.Nil(t, conf.OrderedPresence)
+
+	// Without presence_expire_leave.
+	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone}
+	err = setOrderedPresence(&conf, OrderedPresence{Check: check, Configured: true})
+	require.ErrorContains(t, err, "presence_ordered is not available without presence_expire_leave")
+	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{Check: check}))
 	require.Nil(t, conf.OrderedPresence)
 
 	// In Redis Cluster ordered presence needs sharded PUB/SUB partitions.
@@ -39,7 +46,7 @@ func TestSetOrderedPresence(t *testing.T) {
 	require.ErrorContains(t, err, "Redis Cluster without sharded PUB/SUB partitions")
 	require.NoError(t, setOrderedPresenceTopology(&conf, OrderedPresence{Check: check}, true))
 	require.Nil(t, conf.OrderedPresence)
-	conf = centrifuge.RedisPresenceManagerConfig{NumShardedPubSubPartitions: 4}
+	conf = centrifuge.RedisPresenceManagerConfig{NumShardedPubSubPartitions: 4, LeaveOnExpire: true}
 	require.NoError(t, setOrderedPresenceTopology(&conf, OrderedPresence{Check: check, Configured: true}, true))
 	require.NotNil(t, conf.OrderedPresence)
 }

@@ -36,6 +36,8 @@ type RedisPresenceManagerCommon struct {
 	PresenceTTL Duration `mapstructure:"presence_ttl" json:"presence_ttl" envconfig:"presence_ttl" default:"60s" yaml:"presence_ttl" toml:"presence_ttl" doc:"How long presence information stays valid before it expires. Default <<60s>>."`
 	// PresenceHashFieldTTL enables using hash per-field expiration for presence.
 	PresenceHashFieldTTL bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
+	// PresenceExpireLeave publishes leaves of clients whose presence expired.
+	PresenceExpireLeave bool `mapstructure:"presence_expire_leave" json:"presence_expire_leave" envconfig:"presence_expire_leave" yaml:"presence_expire_leave" toml:"presence_expire_leave" doc:"Publish leave messages for clients whose presence expired, for example because their Centrifugo node crashed. By default such clients just disappear from presence after <<presence_ttl>>. A leave usually comes within tens of seconds after <<presence_ttl>>. Makes presence updates cost Redis more. Required by <<presence_ordered>>. Not available in Redis Cluster without sharded PUB/SUB partitions."`
 	// PresenceUserMapping enables optimization for presence stats keeping a separate hash of subscribed users in Redis.
 	PresenceUserMapping bool `mapstructure:"presence_user_mapping" json:"presence_user_mapping" envconfig:"presence_user_mapping" yaml:"presence_user_mapping" toml:"presence_user_mapping" doc:"Optimize presence stats by keeping a separate Redis hash of subscribed users."`
 }
