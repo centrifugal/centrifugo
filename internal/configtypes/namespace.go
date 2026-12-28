@@ -229,7 +229,7 @@ type ChannelOptions struct {
 
 	// PresenceOrdered keeps the join time of presence entries, so the server
 	// API can read presence ordered by it. Requires presence.
-	PresenceOrdered bool `mapstructure:"presence_ordered" json:"presence_ordered" envconfig:"presence_ordered" yaml:"presence_ordered" toml:"presence_ordered" doc:"Keeps the join time of presence entries, so the server API presence call can return them ordered by join time (<<ordered>>). Requires <<presence>>. Not available with Redis <<presence_hash_field_ttl>>, or in Redis Cluster without sharded PUB/SUB partitions."`
+	PresenceOrdered bool `mapstructure:"presence_ordered" json:"presence_ordered" envconfig:"presence_ordered" yaml:"presence_ordered" toml:"presence_ordered" doc:"Keeps the join time of presence entries, so the server API presence call can return them ordered by join time (<<ordered>>). Requires <<presence>>, and with Redis <<presence_leave_on_expire>> of the engine or presence manager. Not available with Redis <<presence_hash_field_ttl>>. Not supported in Redis Cluster."`
 
 	Compiled `json:"-" yaml:"-" toml:"-"`
 }

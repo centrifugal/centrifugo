@@ -85,8 +85,10 @@ func TestPresenceTTLWarningOnLoad(t *testing.T) {
 	conf, meta := getConfig(t, writeConfigFile(t, "engine:\n  type: redis\n  redis:\n    presence_ttl: 20s\nclient:\n  presence_update_interval: 25s\n"))
 	require.NoError(t, conf.Validate())
 	require.Equal(t, []string{
-		"engine.redis.presence_ttl (20s) is not greater than client.presence_update_interval (25s): presence entries expire between updates, clients leave and join over and over",
+		"engine.redis.presence_ttl (20s) is not greater than client.presence_update_interval (25s): presence entries expire between updates, clients disappear from presence until their next update",
 	}, meta.Warnings)
+	conf.Engine.Redis.PresenceLeaveOnExpire = true
+	require.Contains(t, presenceTTLWarning(conf), "clients leave and join over and over")
 }
 
 // Presence with a Nats or Postgres broker and no presence_manager stays in node
