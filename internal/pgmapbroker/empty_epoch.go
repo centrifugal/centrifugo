@@ -93,14 +93,11 @@ func withEmptyMeta[T any](
 	return read(e.pool)
 }
 
-// removedVersionTTL is how long the version of a removed key is kept, see remove
-// in schema.sql.
-const removedVersionTTL = time.Hour
-
 // expireUnusedMeta gives the initial TTL to the meta of a persistent map which a
 // suppressed first operation created: the SQL functions don't know this TTL, and
-// the meta would stay forever. The first publication makes it permanent.
-func (e *PostgresMapBroker) expireUnusedMeta(ctx context.Context, ch string, chOpts centrifuge.MapChannelOptions, offset int64, atLeast time.Duration) error {
+// the meta would stay forever. The first publication makes it permanent. Versions
+// of removed keys are valid as long as the meta, so it outlives them.
+func (e *PostgresMapBroker) expireUnusedMeta(ctx context.Context, ch string, chOpts centrifuge.MapChannelOptions, offset int64) error {
 	if offset > 0 || chOpts.MetaTTL > 0 || !chOpts.Mode.HasStream() {
 		return nil
 	}
@@ -109,9 +106,10 @@ func (e *PostgresMapBroker) expireUnusedMeta(ctx context.Context, ch string, chO
 		return nil
 	}
 	_, err := e.pool.Exec(ctx, fmt.Sprintf(`
-		UPDATE %s SET expires_at = NOW() + GREATEST($2::interval, $3::interval)
-		 WHERE channel = $1 AND top_offset = 0 AND expires_at IS NULL
-	`, e.names.meta), ch, *ttl, durationToIntervalString(atLeast))
+		UPDATE %s AS m SET expires_at = GREATEST(NOW() + $2::interval,
+			(SELECT MAX(rm.expires_at) FROM %s rm WHERE rm.channel = m.channel AND rm.epoch = m.epoch))
+		 WHERE m.channel = $1 AND m.top_offset = 0 AND m.expires_at IS NULL
+	`, e.names.meta, e.names.removed), ch, *ttl)
 	return err
 }
 

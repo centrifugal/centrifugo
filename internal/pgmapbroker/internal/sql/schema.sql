@@ -610,6 +610,12 @@ BEGIN
         ON CONFLICT (channel, key) DO UPDATE SET
             epoch = EXCLUDED.epoch, key_version = EXCLUDED.key_version,
             key_version_epoch = EXCLUDED.key_version_epoch, expires_at = EXCLUDED.expires_at;
+        -- The version is valid as long as the epoch. The meta may have a shorter TTL
+        -- from a read of the empty map or from an earlier removal.
+        IF p_meta_ttl IS NULL THEN
+            UPDATE __PREFIX__meta SET expires_at = NOW() + INTERVAL '1 hour', updated_at = NOW()
+            WHERE channel = p_channel AND expires_at < NOW() + INTERVAL '1 hour';
+        END IF;
     END IF;
 
     -- 4. Check if key exists (exclude expired entries — they are logically deleted).
