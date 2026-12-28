@@ -420,11 +420,8 @@ func (c *AwsSqsConsumer) processCommandMessage(ctx context.Context, msg types.Me
 func (c *AwsSqsConsumer) extractMessageData(msg *types.Message) ([]byte, error) {
 	if c.config.SNSEnvelope {
 		var envelope struct {
-			Message           string `json:"Message"`
-			MessageAttributes map[string]struct {
-				Type  string `json:"Type"`
-				Value string `json:"Value"`
-			} `json:"MessageAttributes"`
+			Message           string          `json:"Message"`
+			MessageAttributes json.RawMessage `json:"MessageAttributes"`
 		}
 		if msg.Body == nil {
 			return nil, errors.New("empty message body")
@@ -432,26 +429,41 @@ func (c *AwsSqsConsumer) extractMessageData(msg *types.Message) ([]byte, error) 
 		if err := json.Unmarshal([]byte(*msg.Body), &envelope); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal SNS envelope: %w", err)
 		}
-		// SNS sets message attributes on the SQS message only with raw message
-		// delivery. Otherwise they are a part of the envelope.
-		for name, attr := range envelope.MessageAttributes {
-			if _, ok := msg.MessageAttributes[name]; ok || attr.Type == "Binary" {
-				continue
-			}
-			if msg.MessageAttributes == nil {
-				msg.MessageAttributes = make(map[string]types.MessageAttributeValue, len(envelope.MessageAttributes))
-			}
-			msg.MessageAttributes[name] = types.MessageAttributeValue{
-				DataType:    aws.String(attr.Type),
-				StringValue: aws.String(attr.Value),
-			}
-		}
+		addSNSAttributes(msg, envelope.MessageAttributes)
 		return []byte(envelope.Message), nil
 	}
 	if msg.Body == nil {
 		return nil, errors.New("empty message body")
 	}
 	return []byte(*msg.Body), nil
+}
+
+// addSNSAttributes adds the message attributes of an SNS envelope to msg. SNS sets
+// them on the SQS message only with raw message delivery, without an envelope.
+func addSNSAttributes(msg *types.Message, data json.RawMessage) {
+	var attributes map[string]struct {
+		Type  string `json:"Type"`
+		Value string `json:"Value"`
+	}
+	// No error: the envelope of another producer may have something else here,
+	// that is not a reason to lose the message.
+	_ = json.Unmarshal(data, &attributes)
+	for name, attr := range attributes {
+		// Binary values are ignored, like in the attributes of an SQS message.
+		if attr.Value == "" || strings.HasPrefix(attr.Type, "Binary") {
+			continue
+		}
+		if _, ok := msg.MessageAttributes[name]; ok {
+			continue
+		}
+		if msg.MessageAttributes == nil {
+			msg.MessageAttributes = make(map[string]types.MessageAttributeValue, len(attributes))
+		}
+		msg.MessageAttributes[name] = types.MessageAttributeValue{
+			DataType:    aws.String(attr.Type),
+			StringValue: aws.String(attr.Value),
+		}
+	}
 }
 
 // getMessageAttributeValue extracts the string value of the given attribute key from the SQS message.

@@ -275,18 +275,21 @@ func TestAwsSqsConsumer_SNSEnvelopeAttributes(t *testing.T) {
 			"TopicArn": "arn:aws:sns:us-east-1:000000000000:test",
 			"Message": ` + strconv.Quote(message) + `,
 			"Timestamp": "2026-12-28T00:00:00.000Z",
-			"MessageAttributes": {` + attributes + `}
+			"MessageAttributes": ` + attributes + `
 		}`)}
 	}
 
-	t.Run("publication data mode", func(t *testing.T) {
-		var channels []string
-		var pub api.ConsumedPublication
-		consumer := &AwsSqsConsumer{
+	var methods []string
+	var channels []string
+	var pub api.ConsumedPublication
+	newConsumer := func(publicationDataMode bool) *AwsSqsConsumer {
+		methods, channels, pub = nil, nil, api.ConsumedPublication{}
+		return &AwsSqsConsumer{
 			config: AwsSqsConsumerConfig{
-				SNSEnvelope: true,
+				SNSEnvelope:     true,
+				MethodAttribute: "method",
 				PublicationDataMode: configtypes.AWSPublicationDataModeConfig{
-					Enabled:                 true,
+					Enabled:                 publicationDataMode,
 					ChannelsAttribute:       "channels",
 					IdempotencyKeyAttribute: "key",
 					DeltaAttribute:          "delta",
@@ -296,6 +299,10 @@ func TestAwsSqsConsumer_SNSEnvelopeAttributes(t *testing.T) {
 				},
 			},
 			dispatcher: &MockDispatcher{
+				onDispatchCommand: func(_ context.Context, method string, _ []byte) error {
+					methods = append(methods, method)
+					return nil
+				},
 				onDispatchPublication: func(_ context.Context, ch []string, p api.ConsumedPublication) error {
 					channels, pub = ch, p
 					return nil
@@ -303,15 +310,20 @@ func TestAwsSqsConsumer_SNSEnvelopeAttributes(t *testing.T) {
 			},
 			common: testCommon(prometheus.NewRegistry()),
 		}
-		require.True(t, consumer.processSingleMessage(context.Background(), envelope(`{"value":1}`, `
+	}
+
+	t.Run("publication data mode", func(t *testing.T) {
+		consumer := newConsumer(true)
+		require.True(t, consumer.processSingleMessage(context.Background(), envelope(`{"value":1}`, `{
 			"channels": {"Type": "String", "Value": "a,b"},
 			"key": {"Type": "String", "Value": "k1"},
 			"delta": {"Type": "String", "Value": "true"},
 			"version": {"Type": "Number", "Value": "7"},
 			"epoch": {"Type": "String", "Value": "e1"},
 			"tag-env": {"Type": "String", "Value": "prod"},
-			"tag-binary": {"Type": "Binary", "Value": "AAEC"}
-		`)))
+			"tag-binary": {"Type": "Binary", "Value": "AAEC"},
+			"tag-png": {"Type": "Binary.png", "Value": "AAEC"}
+		}`)))
 		require.Equal(t, []string{"a", "b"}, channels)
 		require.Equal(t, api.ConsumedPublication{
 			Data:           []byte(`{"value":1}`),
@@ -324,26 +336,32 @@ func TestAwsSqsConsumer_SNSEnvelopeAttributes(t *testing.T) {
 	})
 
 	t.Run("command", func(t *testing.T) {
-		var methods []string
-		consumer := &AwsSqsConsumer{
-			config: AwsSqsConsumerConfig{SNSEnvelope: true, MethodAttribute: "method"},
-			dispatcher: &MockDispatcher{
-				onDispatchCommand: func(_ context.Context, method string, _ []byte) error {
-					methods = append(methods, method)
-					return nil
-				},
-			},
-			common: testCommon(prometheus.NewRegistry()),
-		}
-		require.True(t, consumer.processSingleMessage(context.Background(),
-			envelope(`{}`, `"method": {"Type": "String", "Value": "publish"}`)))
+		consumer := newConsumer(false)
+		msg := envelope(`{}`, `{"method": {"Type": "String", "Value": "publish"}}`)
+		require.True(t, consumer.processSingleMessage(context.Background(), msg))
 
 		// An attribute of the SQS message itself is still used.
-		msg := envelope(`{}`, `"method": {"Type": "String", "Value": "publish"}`)
 		msg.MessageAttributes = map[string]types.MessageAttributeValue{
 			"method": {DataType: aws.String("String"), StringValue: aws.String("broadcast")},
 		}
 		require.True(t, consumer.processSingleMessage(context.Background(), msg))
 		require.Equal(t, []string{"publish", "broadcast"}, methods)
 	})
+
+	// The envelope of another producer may have something else there. This must
+	// not cost the message, it is deleted if it can't be decoded.
+	for _, attributes := range []string{
+		`null`, `[]`, `{"delta": null}`, `{"delta": "true"}`, `{"delta": {"Type": "Number", "Value": 1}}`,
+	} {
+		t.Run("not from SNS "+attributes, func(t *testing.T) {
+			consumer := newConsumer(true)
+			msg := envelope(`{}`, attributes)
+			msg.MessageAttributes = map[string]types.MessageAttributeValue{
+				"channels": {DataType: aws.String("String"), StringValue: aws.String("a")},
+			}
+			require.True(t, consumer.processSingleMessage(context.Background(), msg))
+			require.Equal(t, []string{"a"}, channels)
+			require.Equal(t, api.ConsumedPublication{Data: []byte(`{}`)}, pub)
+		})
+	}
 }
