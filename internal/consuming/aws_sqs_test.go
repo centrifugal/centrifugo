@@ -7,10 +7,12 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/centrifugal/centrifugo/v6/internal/api"
 	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -258,4 +260,90 @@ func TestAwsSqsConsumer_DrainAcksInFlight(t *testing.T) {
 	run2Cancel()
 	require.NoError(t, consumer2.Close(context.Background()))
 	require.ErrorIs(t, <-run2Done, context.Canceled)
+}
+
+// TestAwsSqsConsumer_SNSEnvelopeAttributes verifies that message attributes are
+// taken from the SNS envelope: without raw message delivery SNS does not set
+// them on the SQS message.
+func TestAwsSqsConsumer_SNSEnvelopeAttributes(t *testing.T) {
+	t.Parallel()
+
+	envelope := func(message, attributes string) types.Message {
+		return types.Message{Body: aws.String(`{
+			"Type": "Notification",
+			"MessageId": "dc1e94d9-56c5-5e96-808d-cc7f68faa162",
+			"TopicArn": "arn:aws:sns:us-east-1:000000000000:test",
+			"Message": ` + strconv.Quote(message) + `,
+			"Timestamp": "2026-12-28T00:00:00.000Z",
+			"MessageAttributes": {` + attributes + `}
+		}`)}
+	}
+
+	t.Run("publication data mode", func(t *testing.T) {
+		var channels []string
+		var pub api.ConsumedPublication
+		consumer := &AwsSqsConsumer{
+			config: AwsSqsConsumerConfig{
+				SNSEnvelope: true,
+				PublicationDataMode: configtypes.AWSPublicationDataModeConfig{
+					Enabled:                 true,
+					ChannelsAttribute:       "channels",
+					IdempotencyKeyAttribute: "key",
+					DeltaAttribute:          "delta",
+					VersionAttribute:        "version",
+					VersionEpochAttribute:   "epoch",
+					TagsAttributePrefix:     "tag-",
+				},
+			},
+			dispatcher: &MockDispatcher{
+				onDispatchPublication: func(_ context.Context, ch []string, p api.ConsumedPublication) error {
+					channels, pub = ch, p
+					return nil
+				},
+			},
+			common: testCommon(prometheus.NewRegistry()),
+		}
+		require.True(t, consumer.processSingleMessage(context.Background(), envelope(`{"value":1}`, `
+			"channels": {"Type": "String", "Value": "a,b"},
+			"key": {"Type": "String", "Value": "k1"},
+			"delta": {"Type": "String", "Value": "true"},
+			"version": {"Type": "Number", "Value": "7"},
+			"epoch": {"Type": "String", "Value": "e1"},
+			"tag-env": {"Type": "String", "Value": "prod"},
+			"tag-binary": {"Type": "Binary", "Value": "AAEC"}
+		`)))
+		require.Equal(t, []string{"a", "b"}, channels)
+		require.Equal(t, api.ConsumedPublication{
+			Data:           []byte(`{"value":1}`),
+			IdempotencyKey: "k1",
+			Delta:          true,
+			Tags:           map[string]string{"env": "prod"},
+			Version:        7,
+			VersionEpoch:   "e1",
+		}, pub)
+	})
+
+	t.Run("command", func(t *testing.T) {
+		var methods []string
+		consumer := &AwsSqsConsumer{
+			config: AwsSqsConsumerConfig{SNSEnvelope: true, MethodAttribute: "method"},
+			dispatcher: &MockDispatcher{
+				onDispatchCommand: func(_ context.Context, method string, _ []byte) error {
+					methods = append(methods, method)
+					return nil
+				},
+			},
+			common: testCommon(prometheus.NewRegistry()),
+		}
+		require.True(t, consumer.processSingleMessage(context.Background(),
+			envelope(`{}`, `"method": {"Type": "String", "Value": "publish"}`)))
+
+		// An attribute of the SQS message itself is still used.
+		msg := envelope(`{}`, `"method": {"Type": "String", "Value": "publish"}`)
+		msg.MessageAttributes = map[string]types.MessageAttributeValue{
+			"method": {DataType: aws.String("String"), StringValue: aws.String("broadcast")},
+		}
+		require.True(t, consumer.processSingleMessage(context.Background(), msg))
+		require.Equal(t, []string{"publish", "broadcast"}, methods)
+	})
 }

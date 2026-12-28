@@ -415,17 +415,36 @@ func (c *AwsSqsConsumer) processCommandMessage(ctx context.Context, msg types.Me
 }
 
 // extractMessageData returns the payload to be dispatched.
-// If the provider is "sns", it decodes the SNS envelope.
+// If SNSEnvelope is enabled, it decodes the SNS envelope and adds the message
+// attributes found there to msg.
 func (c *AwsSqsConsumer) extractMessageData(msg *types.Message) ([]byte, error) {
 	if c.config.SNSEnvelope {
 		var envelope struct {
-			Message string `json:"Message"`
+			Message           string `json:"Message"`
+			MessageAttributes map[string]struct {
+				Type  string `json:"Type"`
+				Value string `json:"Value"`
+			} `json:"MessageAttributes"`
 		}
 		if msg.Body == nil {
 			return nil, errors.New("empty message body")
 		}
 		if err := json.Unmarshal([]byte(*msg.Body), &envelope); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal SNS envelope: %w", err)
+		}
+		// SNS sets message attributes on the SQS message only with raw message
+		// delivery. Otherwise they are a part of the envelope.
+		for name, attr := range envelope.MessageAttributes {
+			if _, ok := msg.MessageAttributes[name]; ok || attr.Type == "Binary" {
+				continue
+			}
+			if msg.MessageAttributes == nil {
+				msg.MessageAttributes = make(map[string]types.MessageAttributeValue, len(envelope.MessageAttributes))
+			}
+			msg.MessageAttributes[name] = types.MessageAttributeValue{
+				DataType:    aws.String(attr.Type),
+				StringValue: aws.String(attr.Value),
+			}
 		}
 		return []byte(envelope.Message), nil
 	}
