@@ -34,7 +34,7 @@ func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []
 		Prefix:          prefix,
 		PresenceTTL:     cfg.PresenceTTL.ToDuration(),
 		UseHashFieldTTL: cfg.PresenceHashFieldTTL,
-		LeaveOnExpire:   cfg.PresenceExpireLeave,
+		LeaveOnExpire:   cfg.PresenceLeaveOnExpire,
 	}
 	if cfg.PresenceUserMapping {
 		presenceManagerConfig.EnableUserMapping = func(_ string) bool {
@@ -57,7 +57,7 @@ type OrderedPresence struct {
 }
 
 // setOrderedPresence sets the ordered presence of a Redis presence manager
-// where it is available (it needs presence_expire_leave). Where it is not, a
+// where it is available (it needs presence_leave_on_expire). Where it is not, a
 // config with presence_ordered is refused, and without it ordered presence
 // stays off (also if a reload turns it on: ordered reads are bad requests).
 func setOrderedPresence(conf *centrifuge.RedisPresenceManagerConfig, ordered OrderedPresence) error {
@@ -69,7 +69,7 @@ func setOrderedPresence(conf *centrifuge.RedisPresenceManagerConfig, ordered Ord
 		}
 	}
 	if conf.LeaveOnExpire && cluster && conf.NumShardedPubSubPartitions == 0 {
-		return errors.New("presence_expire_leave is not supported in Redis Cluster")
+		return errors.New("presence_leave_on_expire is not supported in Redis Cluster")
 	}
 	return setOrderedPresenceTopology(conf, ordered, cluster)
 }
@@ -86,7 +86,7 @@ func setOrderedPresenceTopology(conf *centrifuge.RedisPresenceManagerConfig, ord
 	} else if cluster && conf.NumShardedPubSubPartitions == 0 {
 		unavailable = "in Redis Cluster"
 	} else if !conf.LeaveOnExpire {
-		unavailable = "without presence_expire_leave"
+		unavailable = "without presence_leave_on_expire"
 	}
 	if unavailable != "" {
 		if ordered.Configured {

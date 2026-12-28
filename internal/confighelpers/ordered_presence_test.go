@@ -33,10 +33,10 @@ func TestSetOrderedPresence(t *testing.T) {
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{}))
 	require.Nil(t, conf.OrderedPresence)
 
-	// Without presence_expire_leave.
+	// Without presence_leave_on_expire.
 	conf = centrifuge.RedisPresenceManagerConfig{Shards: standalone}
 	err = setOrderedPresence(&conf, OrderedPresence{Check: check, Configured: true})
-	require.ErrorContains(t, err, "presence_ordered is not available without presence_expire_leave")
+	require.ErrorContains(t, err, "presence_ordered is not available without presence_leave_on_expire")
 	require.NoError(t, setOrderedPresence(&conf, OrderedPresence{Check: check}))
 	require.Nil(t, conf.OrderedPresence)
 
