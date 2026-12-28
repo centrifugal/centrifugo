@@ -69,7 +69,7 @@ func setOrderedPresence(conf *centrifuge.RedisPresenceManagerConfig, ordered Ord
 		}
 	}
 	if conf.LeaveOnExpire && cluster && conf.NumShardedPubSubPartitions == 0 {
-		return errors.New("presence_expire_leave is not available in Redis Cluster without sharded PUB/SUB partitions")
+		return errors.New("presence_expire_leave is not supported in Redis Cluster")
 	}
 	return setOrderedPresenceTopology(conf, ordered, cluster)
 }
@@ -84,7 +84,7 @@ func setOrderedPresenceTopology(conf *centrifuge.RedisPresenceManagerConfig, ord
 	if conf.UseHashFieldTTL {
 		unavailable = "with presence_hash_field_ttl"
 	} else if cluster && conf.NumShardedPubSubPartitions == 0 {
-		unavailable = "in Redis Cluster without sharded PUB/SUB partitions"
+		unavailable = "in Redis Cluster"
 	} else if !conf.LeaveOnExpire {
 		unavailable = "without presence_expire_leave"
 	}
