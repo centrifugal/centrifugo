@@ -8,6 +8,7 @@ import (
 	"crypto/sha1"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,11 @@ var parseExtensionTests = []struct {
 	{"permessage-deflate; server_no_context_takeover; client_max_window_bits=15", []map[string]string{
 		{"": "permessage-deflate", "server_no_context_takeover": "", "client_max_window_bits": "15"},
 	}},
+	{`foo; a="\z"; b="x\"y\\"; c="", bar`, []map[string]string{
+		{"": "foo", "a": "z", "b": `x"y\`, "c": ""},
+		{"": "bar"}}},
+	{`foo; a="\z`, []map[string]string{{"": "foo", "a": ""}}},
+	{`foo, bar; a="\z" junk`, []map[string]string{{"": "foo"}}},
 }
 
 func TestParseExtensions(t *testing.T) {
@@ -112,6 +118,46 @@ func TestParseExtensions(t *testing.T) {
 		extensions := parseExtensions(h)
 		if !reflect.DeepEqual(extensions, tt.extensions) {
 			t.Errorf("parseExtensions(%q)\n    = %v,\nwant %v", tt.value, extensions, tt.extensions)
+		}
+	}
+}
+
+// The header comes from a client which is not authenticated yet, so the work to
+// parse it must stay proportional to its size.
+func TestExtensionsParsingIsLinear(t *testing.T) {
+	const size = 256 * 1024
+	repeat := func(s string) string { return strings.Repeat(s, size/len(s)) }
+	for name, value := range map[string]string{
+		"escaped params": "x" + repeat(`;a="\z"`),
+		"params":         "x" + repeat(`;a=b`),
+		"extensions":     repeat("x,") + "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := http.Header{"Sec-Websocket-Extensions": {value}}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			if offersExtension(h, "permessage-deflate") {
+				t.Error("unexpected extension")
+			}
+			runtime.ReadMemStats(&after)
+			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64*size {
+				t.Errorf("allocated %d bytes for a header of %d bytes", allocated, size)
+			}
+		})
+	}
+}
+
+func TestOffersExtension(t *testing.T) {
+	for value, want := range map[string]bool{
+		"":                                      false,
+		"permessage-deflate":                    true,
+		"foo; a=b, permessage-deflate; c=\"d\"": true,
+		"permessage-deflate; a=b junk":          false,
+		"foo; permessage-deflate":               false,
+	} {
+		h := http.Header{"Sec-Websocket-Extensions": {value}}
+		if got := offersExtension(h, "permessage-deflate"); got != want {
+			t.Errorf("offersExtension(%q) = %v, want %v", value, got, want)
 		}
 	}
 }
