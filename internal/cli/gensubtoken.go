@@ -95,9 +95,13 @@ func generateSubToken(config jwtverify.VerifierConfig, user string, channel stri
 	claims := jwtverify.SubscribeTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt: jwt.NewNumericDate(time.Now()),
+			Issuer:   config.Issuer,
 			Subject:  user,
 		},
 		Channel: channel,
+	}
+	if config.Audience != "" {
+		claims.Audience = jwt.Audience{config.Audience}
 	}
 	if ttlSeconds > 0 {
 		claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Duration(ttlSeconds) * time.Second))
