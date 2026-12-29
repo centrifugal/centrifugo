@@ -132,3 +132,44 @@ func TestNodePresenceWarningOnLoad(t *testing.T) {
 		"presence of channel.without_namespace is kept in node memory with the nats broker and no presence_manager: presence is correct only with a single Centrifugo node, as presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence",
 	}, meta.Warnings)
 }
+
+func TestMemoryPresenceManagerWarning(t *testing.T) {
+	cfg := func(engine, broker string) Config {
+		c := Config{}
+		c.Engine.Type = engine
+		c.Broker.Enabled = broker != ""
+		c.Broker.Type = broker
+		c.PresenceManager.Enabled = true
+		c.PresenceManager.Type = "memory"
+		c.Channel.WithoutNamespace.JoinLeave = true
+		c.Channel.Namespaces = []configtypes.ChannelNamespace{
+			{Name: "chat", ChannelOptions: configtypes.ChannelOptions{JoinLeave: true}},
+			{Name: "news"},
+		}
+		return c
+	}
+	for _, c := range []Config{cfg("memory", "redis"), cfg("memory", "nats"), cfg("memory", "postgres"), cfg("redis", "")} {
+		require.Contains(t, memoryPresenceManagerWarning(c), `join and leave messages of channel.without_namespace, namespace "chat" reach only clients connected to the same Centrifugo node`)
+	}
+	require.Empty(t, memoryPresenceManagerWarning(cfg("memory", "")), "a single node")
+	require.Empty(t, memoryPresenceManagerWarning(cfg("redis", "memory")), "a single node")
+
+	c := cfg("memory", "redis")
+	c.PresenceManager.Enabled = false
+	require.Empty(t, memoryPresenceManagerWarning(c), "the broker's presence manager")
+	c = cfg("memory", "redis")
+	c.PresenceManager.Type = "redis"
+	require.Empty(t, memoryPresenceManagerWarning(c))
+	c = cfg("memory", "redis")
+	c.Channel.WithoutNamespace.JoinLeave = false
+	c.Channel.Namespaces = c.Channel.Namespaces[1:]
+	require.Empty(t, memoryPresenceManagerWarning(c), "no channel with join/leave")
+}
+
+// The warning comes at start.
+func TestMemoryPresenceManagerWarningOnLoad(t *testing.T) {
+	conf, meta := getConfig(t, writeConfigFile(t, "engine:\n  type: redis\npresence_manager:\n  enabled: true\n  type: memory\nchannel:\n  without_namespace:\n    join_leave: true\n"))
+	require.NoError(t, conf.Validate())
+	require.Len(t, meta.Warnings, 1)
+	require.Contains(t, meta.Warnings[0], "presence_manager.type is memory")
+}

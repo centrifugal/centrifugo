@@ -304,6 +304,9 @@ func readConfig(cmd *cobra.Command, configFile string, expand configtypes.Expand
 	if w := nodePresenceWarning(cfg); w != "" {
 		meta.Warnings = append(meta.Warnings, w)
 	}
+	if w := memoryPresenceManagerWarning(cfg); w != "" {
+		meta.Warnings = append(meta.Warnings, w)
+	}
 	meta.Warnings = append(meta.Warnings, userLimitedChannelWarnings(cfg)...)
 
 	meta.Warnings = append(meta.Warnings, notExpandedWarnings(v.AllSettings())...)
