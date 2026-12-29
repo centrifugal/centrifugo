@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/centrifugal/centrifugo/v6/internal/configtypes"
+
 	"github.com/centrifugal/centrifuge"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
@@ -27,13 +29,13 @@ func (h *testEventHandler) HandleLeave(string, *centrifuge.ClientInfo) error { r
 func TestRawModeDataCheck(t *testing.T) {
 	handler := &testEventHandler{}
 	sub := &nats.Subscription{Subject: "raw.news"}
-	b := &NatsBroker{
-		config:       Config{},
-		subs:         map[channelID]subWrapper{"raw.news": {sub: sub, origChannel: "news"}},
-		eventHandler: handler,
-	}
-	b.config.RawMode.Enabled = true
-	b.config.RawMode.Prefix = "raw."
+	b, err := New(nil, Config{
+		NatsPrefixed: configtypes.NatsPrefixed{Prefix: "centrifugo"},
+		RawMode:      configtypes.RawModeConfig{Enabled: true, Prefix: "raw."},
+	})
+	require.NoError(t, err)
+	b.subs["raw.news"] = subWrapper{sub: sub, origChannel: "news"}
+	b.eventHandler = handler
 
 	// Without a check everything is delivered.
 	b.handleClientMessage("raw.news", []byte(`not json`), sub)
