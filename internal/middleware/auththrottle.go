@@ -3,23 +3,28 @@ package middleware
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// AuthThrottle limits repeated failing requests per client IP within a time
-// window. It is meant for authentication-style endpoints (admin password auth,
-// and any other endpoint where a caller repeatedly retries credentials) to slow
-// brute-force without ever throttling a caller that succeeds.
+// AuthThrottle limits repeated failing requests per client IP (per /64 network
+// for IPv6) within a time window. It is meant for authentication-style endpoints
+// (admin password auth, and any other endpoint where a caller repeatedly retries
+// credentials) to slow brute-force without counting requests that succeed.
 //
-// Only failures are counted, and the per-IP limit is checked before the wrapped
-// handler runs, which gives two properties that matter for auth endpoints:
+// A request takes one of the attempts of its IP before the wrapped handler runs
+// and gives it back if it did not fail. This gives three properties that matter
+// for auth endpoints:
 //
-//   - A caller presenting valid credentials is never throttled, even while a
-//     different source is actively brute-forcing: success does not accrue against
-//     the limit, and each source IP is counted independently.
+//   - Successful requests do not accrue against the limit, and each source IP is
+//     counted independently, so a caller presenting valid credentials is not
+//     affected by a different source actively brute-forcing.
+//   - Concurrent requests cannot get past the limit: the ones still in progress
+//     count too. So more than max simultaneous requests from one IP are rejected
+//     even if all of them would succeed.
 //   - Once an IP is over the limit its requests are rejected before the handler
 //     runs, so the response cannot reveal whether the submitted credentials were
 //     valid.
@@ -34,7 +39,7 @@ type AuthThrottle struct {
 	isFailure func(status int) bool
 
 	mu        sync.Mutex
-	failures  map[string]int
+	attempts  map[string]int // failed and in-progress requests per IP.
 	windowEnd time.Time
 }
 
@@ -55,7 +60,7 @@ func NewAuthThrottle(max int, window time.Duration, isFailure func(status int) b
 		max:       max,
 		window:    window,
 		isFailure: isFailure,
-		failures:  make(map[string]int),
+		attempts:  make(map[string]int),
 	}
 }
 
@@ -63,44 +68,83 @@ func NewAuthThrottle(max int, window time.Duration, isFailure func(status int) b
 func (t *AuthThrottle) Middleware(h http.Handler) http.Handler {
 	retryAfter := strconv.Itoa(int(t.window.Seconds()))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
-		if !t.allow(ip) {
+		ip := throttleKey(clientIP(r))
+		window, ok := t.acquire(ip)
+		if !ok {
 			w.Header().Set("Retry-After", retryAfter)
 			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 			return
 		}
 		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		h.ServeHTTP(sw, r)
-		if t.isFailure(sw.Status()) {
-			t.recordFailure(ip)
+		if !t.isFailure(sw.Status()) {
+			t.release(ip, window)
 		}
 	})
 }
 
-// allow reports whether another request from ip may reach the handler. It rolls
-// the window over, discarding accumulated counts once the window elapses.
-func (t *AuthThrottle) allow(ip string) bool {
+// acquire takes one attempt of ip and reports whether the request may reach the
+// handler. The check and the count are one atomic step, so concurrent requests
+// cannot all pass on the same count. It rolls the window over, discarding
+// accumulated counts once the window elapses, and returns the end of the window
+// the attempt belongs to, to be passed to release.
+//
+// New IPs are not tracked once the map is at capacity, keeping memory bounded
+// under an address-varying flood. The zero time is returned for them.
+func (t *AuthThrottle) acquire(ip string) (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if now := time.Now(); now.After(t.windowEnd) {
-		t.failures = make(map[string]int)
+		t.attempts = make(map[string]int)
 		t.windowEnd = now.Add(t.window)
 	}
-	return t.failures[ip] < t.max
+	n, tracked := t.attempts[ip]
+	if n >= t.max {
+		return time.Time{}, false
+	}
+	if !tracked && len(t.attempts) >= authThrottleMapCap {
+		return time.Time{}, true
+	}
+	t.attempts[ip] = n + 1
+	return t.windowEnd, true
 }
 
-// recordFailure counts one failed request from ip. New IPs are not tracked once
-// the map is at capacity, keeping memory bounded under an address-varying flood.
-func (t *AuthThrottle) recordFailure(ip string) {
+// release gives back an attempt taken by acquire. It does nothing if the window
+// of the attempt is over, as its count is already discarded.
+func (t *AuthThrottle) release(ip string, window time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, tracked := t.failures[ip]; !tracked && len(t.failures) >= authThrottleMapCap {
+	if !window.Equal(t.windowEnd) {
 		return
 	}
-	t.failures[ip]++
+	if t.attempts[ip] <= 1 {
+		delete(t.attempts, ip)
+		return
+	}
+	t.attempts[ip]--
 }
 
-// clientIP derives the client address used as the throttle key.
+// throttleKey returns the key under which attempts from the address are counted.
+// IPv6 addresses are grouped by /64: it is usually the smallest network given to
+// one client, which can use any address inside it. IPv4 addresses, and values
+// which are not an address, are used as is.
+func throttleKey(host string) string {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return host
+	}
+	return prefix.String()
+}
+
+// clientIP derives the client address from which the throttle key is made.
 //
 // Forwarded headers are only trusted when the immediate socket peer is a private
 // or loopback address, i.e. a local reverse proxy or load balancer (Centrifugo is

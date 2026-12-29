@@ -119,22 +119,109 @@ func TestAuthThrottle_WindowReset(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, doReq(h, "1.2.3.4", "wrong").Code)
 }
 
-func TestAuthThrottle_MapBounded(t *testing.T) {
-	tr := NewAuthThrottle(1, time.Minute, nil)
-	// Track an IP, then flood the map with unique addresses past its capacity.
-	tr.recordFailure("10.0.0.1")
-	for i := 0; i < authThrottleMapCap+100; i++ {
-		tr.recordFailure("10.9." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256))
+func TestAuthThrottle_ConcurrentRequests(t *testing.T) {
+	const limit = 3
+	started := make(chan struct{}, limit)
+	proceed := make(chan struct{})
+	h := NewAuthThrottle(limit, time.Minute, nil).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("pw") == "slow" {
+			started <- struct{}{}
+			<-proceed
+			return // success.
+		}
+		throttleTestHandler().ServeHTTP(w, r)
+	}))
+
+	// Requests which are still in the handler take all the attempts of the IP.
+	codes := make(chan int, limit)
+	for i := 0; i < limit; i++ {
+		go func() { codes <- doReq(h, "1.1.1.1", "slow").Code }()
 	}
-	// The already-tracked IP keeps counting even though the map is now full.
-	tr.recordFailure("10.0.0.1")
+	for i := 0; i < limit; i++ {
+		<-started
+	}
+	got := doReq(h, "1.1.1.1", "wrong").Code
+	gotOther := doReq(h, "2.2.2.2", goodPassword).Code
+	close(proceed)
+	for i := 0; i < limit; i++ {
+		require.Equal(t, http.StatusOK, <-codes)
+	}
+	require.Equal(t, http.StatusTooManyRequests, got)
+	require.Equal(t, http.StatusOK, gotOther)
+
+	// They succeeded, so all the attempts are available again.
+	for i := 0; i < limit; i++ {
+		require.Equal(t, http.StatusBadRequest, doReq(h, "1.1.1.1", "wrong").Code)
+	}
+	require.Equal(t, http.StatusTooManyRequests, doReq(h, "1.1.1.1", "wrong").Code)
+}
+
+func TestAuthThrottle_ReleaseAfterWindowRollover(t *testing.T) {
+	tr := NewAuthThrottle(2, time.Minute, nil)
+	oldWindow, ok := tr.acquire("1.1.1.1")
+	require.True(t, ok)
 
 	tr.mu.Lock()
-	size := len(tr.failures)
-	pretrackedCount := tr.failures["10.0.0.1"]
+	tr.windowEnd = time.Now().Add(-time.Second) // the window is over.
+	tr.mu.Unlock()
+	_, ok = tr.acquire("1.1.1.1")
+	require.True(t, ok)
+
+	// An attempt of the previous window does not reduce the count of this one.
+	tr.release("1.1.1.1", oldWindow)
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	require.Equal(t, 1, tr.attempts["1.1.1.1"])
+}
+
+func TestAuthThrottle_MapBounded(t *testing.T) {
+	tr := NewAuthThrottle(2, time.Minute, nil)
+	// Track an IP, then flood the map with unique addresses past its capacity.
+	_, ok := tr.acquire("10.0.0.1")
+	require.True(t, ok)
+	for i := 0; i < authThrottleMapCap+100; i++ {
+		tr.acquire("10.9." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256))
+	}
+	// The already-tracked IP keeps counting even though the map is now full.
+	_, ok = tr.acquire("10.0.0.1")
+	require.True(t, ok)
+	_, ok = tr.acquire("10.0.0.1")
+	require.False(t, ok)
+
+	tr.mu.Lock()
+	size := len(tr.attempts)
+	pretrackedCount := tr.attempts["10.0.0.1"]
 	tr.mu.Unlock()
 	require.LessOrEqual(t, size, authThrottleMapCap, "map must stay bounded")
 	require.Equal(t, 2, pretrackedCount, "already-tracked IP keeps counting")
+}
+
+func TestAuthThrottle_IPv6Network(t *testing.T) {
+	h := NewAuthThrottle(3, time.Minute, nil).Middleware(throttleTestHandler())
+	req := func(remote string) int {
+		r := httptest.NewRequest(http.MethodPost, "/auth?pw=wrong", nil)
+		r.RemoteAddr = remote
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	// Changing the address inside one /64 does not evade the limit.
+	require.Equal(t, http.StatusBadRequest, req("[2001:db8:0:1::1]:1"))
+	require.Equal(t, http.StatusBadRequest, req("[2001:db8:0:1::2]:1"))
+	require.Equal(t, http.StatusBadRequest, req("[2001:db8:0:1:ffff::3]:1"))
+	require.Equal(t, http.StatusTooManyRequests, req("[2001:db8:0:1:aaaa::4]:1"))
+	// The same when the address comes from a local proxy.
+	require.Equal(t, http.StatusTooManyRequests, doReq(h, "2001:db8:0:1::5", "wrong").Code)
+	// Another /64 is counted separately.
+	require.Equal(t, http.StatusBadRequest, req("[2001:db8:0:2::1]:1"))
+}
+
+func TestThrottleKey(t *testing.T) {
+	require.Equal(t, "1.2.3.4", throttleKey("1.2.3.4"))
+	require.Equal(t, "1.2.3.4", throttleKey("::ffff:1.2.3.4"))
+	require.Equal(t, "2001:db8:0:1::/64", throttleKey("2001:db8:0:1:2:3:4:5"))
+	require.Equal(t, "fe80::/64", throttleKey("fe80::1%eth0"))
+	require.Equal(t, "raw-addr", throttleKey("raw-addr"))
 }
 
 func TestClientIP(t *testing.T) {
