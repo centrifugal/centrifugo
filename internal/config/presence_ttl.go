@@ -75,3 +75,34 @@ func nodePresenceWarning(c Config) string {
 	}
 	return fmt.Sprintf("presence of %s is kept in node memory with the %s broker and no presence_manager: presence is correct only with a single Centrifugo node, as presence calls return only the clients of the node asked. Configure a presence_manager, Centrifugo v7 will require one for presence", strings.Join(paths, ", "), c.Broker.Type)
 }
+
+// memoryPresenceManagerWarning warns when channels have join/leave with a memory
+// presence_manager and a distributed broker or engine. The presence manager
+// delivers join and leave, so with an explicit memory one they reach only clients
+// of the same node. A warning, not an error: such a config started before, when the
+// broker delivered them to all nodes, and is correct with a single node.
+func memoryPresenceManagerWarning(c Config) string {
+	if !c.PresenceManager.Enabled || c.PresenceManager.Type != "memory" {
+		return ""
+	}
+	broker := c.Engine.Type
+	if c.Broker.Enabled {
+		broker = c.Broker.Type
+	}
+	if broker == "memory" {
+		return ""
+	}
+	var paths []string
+	if c.Channel.WithoutNamespace.JoinLeave {
+		paths = append(paths, "channel.without_namespace")
+	}
+	for _, ns := range c.Channel.Namespaces {
+		if ns.JoinLeave {
+			paths = append(paths, fmt.Sprintf("namespace %q", ns.Name))
+		}
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("join and leave messages of %s reach only clients connected to the same Centrifugo node, as presence_manager.type is memory: this is correct only with a single node. Configure a Redis presence_manager, or remove the presence_manager section", strings.Join(paths, ", "))
+}
