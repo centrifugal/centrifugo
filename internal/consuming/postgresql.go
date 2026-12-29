@@ -2,6 +2,7 @@ package consuming
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"strconv"
@@ -43,12 +44,13 @@ func NewPostgresConsumer(
 	if err != nil {
 		return nil, fmt.Errorf("error parsing postgresql DSN: %w", err)
 	}
+	var tlsConfig *tls.Config
 	if config.TLS.Enabled {
-		tlsConfig, err := config.TLS.ToGoTLSConfig("postgresql:" + common.name)
+		tlsConfig, err = config.TLS.ToGoTLSConfig("postgresql:" + common.name)
 		if err != nil {
 			return nil, fmt.Errorf("error creating postgresql TLS config: %w", err)
 		}
-		conf.ConnConfig.TLSConfig = tlsConfig
+		tools.SetPostgresTLS(conf, tlsConfig)
 	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), conf)
 	if err != nil {
@@ -75,6 +77,9 @@ func NewPostgresConsumer(
 		if err != nil {
 			pool.Close()
 			return nil, fmt.Errorf("error parsing partition notification DSN: %w", err)
+		}
+		if tlsConfig != nil {
+			tools.SetPostgresTLS(nCfg, tlsConfig)
 		}
 		nCfg.MaxConns = 1
 		nPool, err := pgxpool.NewWithConfig(context.Background(), nCfg)
