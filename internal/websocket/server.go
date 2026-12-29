@@ -222,16 +222,7 @@ func (u *Upgrader) Upgrade(w http.ResponseWriter, r *http.Request, responseHeade
 	subprotocol := u.selectSubprotocol(r, responseHeader)
 
 	// Negotiate PMCE.
-	var compress bool
-	if u.EnableCompression {
-		for _, ext := range parseExtensions(r.Header) {
-			if ext[""] != "permessage-deflate" {
-				continue
-			}
-			compress = true
-			break
-		}
-	}
+	compress := u.EnableCompression && offersExtension(r.Header, "permessage-deflate")
 
 	if r.ProtoMajor == 2 {
 		// HTTP/2 extended CONNECT (RFC 8441).

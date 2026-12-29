@@ -25,6 +25,19 @@ func HTTPServerInstrumentation(next http.Handler) http.Handler {
 		if path == "" {
 			path = "other"
 		}
-		metrics.HTTPRequestsTotal.WithLabelValues(path, r.Method, status).Inc()
+		metrics.HTTPRequestsTotal.WithLabelValues(path, methodLabel(r.Method), status).Inc()
 	})
+}
+
+// methodLabel returns the request method if it is a standard one. Go's HTTP
+// server accepts any token as a method, and it's chosen by the client, so using
+// it as is would grow the Prometheus series map without bound.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	default:
+		return "other"
+	}
 }

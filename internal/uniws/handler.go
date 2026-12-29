@@ -119,8 +119,7 @@ func (s *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Separate goroutine for better GC of caller's data.
-	go func() {
+	handleConn := func() {
 		// Record server-sent (outgoing) close codes for observability. Runs last
 		// (registered first), after any teardown close frame has been written.
 		// Client-supplied codes are skipped to keep metric cardinality bounded.
@@ -151,10 +150,16 @@ func (s *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		default:
 		}
 
-		ctxCh := make(chan struct{})
-		defer close(ctxCh)
+		clientCtx := r.Context()
+		if r.ProtoMajor == 1 {
+			// The request context of a hijacked connection is canceled once the
+			// handler returns, not when the connection is closed.
+			ctxCh := make(chan struct{})
+			defer close(ctxCh)
+			clientCtx = NewCancelContext(r.Context(), ctxCh)
+		}
 
-		c, closeFn, err := centrifuge.NewClient(NewCancelContext(r.Context(), ctxCh), s.node, transport)
+		c, closeFn, err := centrifuge.NewClient(clientCtx, s.node, transport)
 		if err != nil {
 			log.Error().Err(err).Str("transport", transportName).Msg("error creating client")
 			return
@@ -237,5 +242,16 @@ func (s *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 		waitClose()
-	}()
+	}
+
+	if r.ProtoMajor == 1 {
+		// Separate goroutine for better GC of caller's data.
+		go handleConn()
+		return
+	}
+	// An HTTP/2 stream ends when the handler returns, and must not be used after
+	// that. The client is closed at this point, but a frame ping may be running:
+	// closing the connection waits for it.
+	defer func() { _ = conn.Close() }()
+	handleConn()
 }

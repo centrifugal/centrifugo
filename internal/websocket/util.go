@@ -169,23 +169,22 @@ func nextTokenOrQuoted(s string) (value string, rest string) {
 		case '"':
 			return s[:i], s[i+1:]
 		case '\\':
-			p := make([]byte, len(s)-1)
-			j := copy(p, s[:i])
+			// Sized by the value, not by the rest of the header: a header may have
+			// many such values.
+			p := append([]byte(nil), s[:i]...)
 			escape := true
 			for i = i + 1; i < len(s); i++ {
 				b := s[i]
 				switch {
 				case escape:
 					escape = false
-					p[j] = b
-					j++
+					p = append(p, b)
 				case b == '\\':
 					escape = true
 				case b == '"':
-					return string(p[:j]), s[i+1:]
+					return string(p), s[i+1:]
 				default:
-					p[j] = b
-					j++
+					p = append(p, b)
 				}
 			}
 			return "", ""
@@ -245,8 +244,13 @@ headers:
 	return false
 }
 
-// parseExtensions parses WebSocket extensions from a header.
-func parseExtensions(header http.Header) []map[string]string {
+type extensionParam struct {
+	key, value string
+}
+
+// walkExtensions calls fn for WebSocket extensions in a header until it returns
+// false. The params are only valid during the call.
+func walkExtensions(header http.Header, fn func(name string, params []extensionParam) bool) {
 	// From RFC 6455:
 	//
 	//  Sec-WebSocket-Extensions = extension-list
@@ -259,7 +263,7 @@ func parseExtensions(header http.Header) []map[string]string {
 	//     ;after quoted-string unescaping MUST conform to the
 	//     ;'token' ABNF.
 
-	var result []map[string]string
+	var params []extensionParam
 headers:
 	for _, s := range header["Sec-Websocket-Extensions"] {
 		for {
@@ -268,7 +272,7 @@ headers:
 			if t == "" {
 				continue headers
 			}
-			ext := map[string]string{"": t}
+			params = params[:0]
 			for {
 				s = skipSpace(s)
 				if !strings.HasPrefix(s, ";") {
@@ -288,19 +292,44 @@ headers:
 				if s != "" && s[0] != ',' && s[0] != ';' {
 					continue headers
 				}
-				ext[k] = v
+				params = append(params, extensionParam{key: k, value: v})
 			}
 			if s != "" && s[0] != ',' {
 				continue headers
 			}
-			result = append(result, ext)
+			if !fn(t, params) {
+				return
+			}
 			if s == "" {
 				continue headers
 			}
 			s = s[1:]
 		}
 	}
+}
+
+// parseExtensions parses WebSocket extensions from a header.
+func parseExtensions(header http.Header) []map[string]string {
+	var result []map[string]string
+	walkExtensions(header, func(name string, params []extensionParam) bool {
+		ext := map[string]string{"": name}
+		for _, p := range params {
+			ext[p.key] = p.value
+		}
+		result = append(result, ext)
+		return true
+	})
 	return result
+}
+
+// offersExtension reports whether the header has the extension with the name.
+func offersExtension(header http.Header, name string) bool {
+	found := false
+	walkExtensions(header, func(n string, _ []extensionParam) bool {
+		found = n == name
+		return !found
+	})
+	return found
 }
 
 // isValidChallengeKey checks if the argument meets RFC6455 specification.
