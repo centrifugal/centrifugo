@@ -16,6 +16,9 @@ const (
 	kindPublication int16 = 0
 	kindJoin        int16 = 1
 	kindLeave       int16 = 2
+	// kindRemoved is a publication removed from history. Workers may not have
+	// delivered it yet.
+	kindRemoved int16 = 3
 )
 
 // outboxWorkerConfig returns (pool, shardIDs) for outbox worker workerIdx.
@@ -128,6 +131,7 @@ func (e *PostgresStreamBroker) runNotificationListener() {
 //     (or fanout's inner Broker.Publish in fanout mode)
 //   - kind=1 (join): construct *ClientInfo, call HandleJoin
 //   - kind=2 (leave): construct *ClientInfo, call HandleLeave
+//   - kind=3 (publication removed from history): same as kind=0
 //
 // Returns (rowsProcessed, newCursor, error).
 func (e *PostgresStreamBroker) processOutboxBatch(
@@ -192,6 +196,9 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 		channelOffset := pgRawUint64(raw[3], fmts[3])
 		epoch := pgRawString(&arena, raw[4])
 		kind := pgRawInt16(raw[5], fmts[5])
+		if kind == kindRemoved {
+			kind = kindPublication
+		}
 
 		entry := batchEntry{
 			id:      id,

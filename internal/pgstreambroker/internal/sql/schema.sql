@@ -23,6 +23,7 @@
 --   0 = publication (the common case; History() filters WHERE kind = 0)
 --   1 = join event (PublishJoin)
 --   2 = leave event (PublishLeave)
+--   3 = publication removed from history (remove_history), still delivered
 -- Joins and leaves piggyback on partition retention — no special cleanup pass.
 -- ============================================================================
 
@@ -467,9 +468,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- __PREFIX__remove_history: wipes publications (kind=0) for a channel.
+-- __PREFIX__remove_history: removes publications (kind=0) of a channel from
+-- history. The rows are marked (kind=3), not deleted: outbox workers may not
+-- have delivered them yet. They are dropped with their partition.
 -- Acquires the shard lock so that any in-progress publish either commits
--- before the DELETE or runs after — no in-flight publication can survive
+-- before the UPDATE or runs after — no in-flight publication can survive
 -- the wipe semantically.
 CREATE OR REPLACE FUNCTION __PREFIX__remove_history(
     p_channel TEXT,
@@ -485,7 +488,7 @@ BEGIN
 
     PERFORM 1 FROM __PREFIX__shard_lock WHERE shard_id = v_shard_id FOR UPDATE;
 
-    DELETE FROM __STREAM_TABLE__ WHERE channel = p_channel AND kind = 0;
+    UPDATE __STREAM_TABLE__ SET kind = 3 WHERE channel = p_channel AND kind = 0;
     -- Note: meta epoch is NOT reset — matches Redis broker behavior. Joins
     -- and leaves (kind=1/2) are also kept and age out via partition retention.
 END;
