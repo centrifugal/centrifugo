@@ -578,17 +578,6 @@ func (e *PostgresStreamBroker) RegisterEventHandler(h centrifuge.BrokerEventHand
 		return errors.New("postgres stream broker: already running")
 	}
 
-	// Pre-initialize the outbox cursor before launching worker goroutines so
-	// that any message published after RegisterEventHandler returns is
-	// guaranteed to be delivered. Without this, a goroutine scheduled late
-	// could call initOutboxCursor after a message was already inserted, see
-	// that ID as MAX(id), and silently skip it.
-	initialCursor, err := e.initOutboxCursor(e.cancelCtx, e.pool)
-	if err != nil {
-		e.logErrorMsg("pre-init outbox cursor", err)
-		initialCursor = 0
-	}
-
 	if len(e.readPools) > 0 {
 		pgshard.LogCheck(e.cancelCtx, e.pool, e.logErrorMsg)
 	}
@@ -598,11 +587,25 @@ func (e *PostgresStreamBroker) RegisterEventHandler(h centrifuge.BrokerEventHand
 			return fmt.Errorf("postgres stream broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
+			e.goWorker(func() { e.runOutboxWorkerWithLock(i) })
 		}
 	} else {
-		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorker(i, initialCursor) })
+		// Read the cursors before launching worker goroutines, so that any
+		// message committed after RegisterEventHandler returns is delivered: a
+		// goroutine scheduled late could see the id of that message as MAX(id)
+		// and skip it. A cursor must not default to 0 when the read fails, all
+		// the rows kept would be delivered again.
+		cursors := make([]int64, e.conf.NumShards)
+		for i := range cursors {
+			pool, _ := e.outboxWorkerConfig(i)
+			cursor, err := e.initOutboxCursor(e.cancelCtx, pool, i)
+			if err != nil {
+				return fmt.Errorf("postgres stream broker: init outbox cursor of shard %d: %w", i, err)
+			}
+			cursors[i] = cursor
+		}
+		for i, cursor := range cursors {
+			e.goWorker(func() { e.runOutboxWorker(i, cursor) })
 		}
 	}
 

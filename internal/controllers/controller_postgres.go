@@ -415,22 +415,25 @@ func (c *PostgresController) RegisterControlEventHandler(h centrifuge.ControlEve
 	c.eventHandler = h
 	c.myNodeID = c.node.ID()
 
-	// Pre-initialize the outbox cursor before launching worker goroutines so
-	// that any message published after RegisterControlEventHandler returns is
-	// guaranteed to be delivered. Without this, a goroutine scheduled late
-	// could call initCursor after a message was already inserted, see that ID
-	// as MAX(id), and silently skip it (observed as flaky broadcast tests in
-	// CI). Same pattern as pgmapbroker/pgstreambroker.
-	initialCursor, err := c.initCursor(c.cancelCtx, c.pool)
-	if err != nil {
-		c.logError("pre-init outbox cursor", err)
-		initialCursor = 0
+	// Read the cursors before launching worker goroutines, so that any message
+	// committed after RegisterControlEventHandler returns is delivered: a
+	// goroutine scheduled late could see the id of that message as MAX(id) and
+	// skip it. A cursor must not default to 0 when the read fails, all the
+	// control messages kept would be handled again. Same as in
+	// pgmapbroker/pgstreambroker.
+	cursors := make([]int64, c.conf.NumShards)
+	for i := range cursors {
+		cursor, err := c.initCursor(c.cancelCtx, c.getReadPool(), i)
+		if err != nil {
+			return fmt.Errorf("postgres controller: init outbox cursor of shard %d: %w", i, err)
+		}
+		cursors[i] = cursor
 	}
 
 	// Start one outbox worker per shard. With NumShards=1 (default),
 	// a single worker polls all messages.
-	for i := 0; i < c.conf.NumShards; i++ {
-		c.goWorker(func() { c.runOutboxWorker(i, initialCursor) })
+	for i, cursor := range cursors {
+		c.goWorker(func() { c.runOutboxWorker(i, cursor) })
 	}
 
 	// Start notification listener if enabled.
@@ -505,11 +508,17 @@ func (c *PostgresController) Close(ctx context.Context) error {
 	return err
 }
 
-// initCursor bootstraps the cursor from MAX(id) of the messages table.
-func (c *PostgresController) initCursor(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+// initCursor bootstraps a worker cursor from MAX(id) of its shard in the
+// messages table.
+//
+// The cursor is per shard: ids follow the commit order only within a shard, so
+// MAX(id) of the whole table may be ahead of a row of this shard which is not
+// committed yet. The pool must be the one the worker polls: a replica may not
+// have replayed the rows the primary already has.
+func (c *PostgresController) initCursor(ctx context.Context, pool *pgxpool.Pool, shardID int) (int64, error) {
 	var cursor int64
 	err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COALESCE(MAX(id), 0) FROM %s`, c.names.messages)).Scan(&cursor)
+		`SELECT COALESCE(MAX(id), 0) FROM %s WHERE shard_id = $1`, c.names.messages), shardID).Scan(&cursor)
 	return cursor, err
 }
 

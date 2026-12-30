@@ -32,7 +32,7 @@ const lockLivenessInterval = 5 * time.Second
 //  2. pg_try_advisory_lock(LockID) — non-blocking. On failure, release and
 //     retry after RetryInterval.
 //  3. InitCursor on PollPool (typically a read-replica) — each session
-//     re-initializes from the current MAX(id) because the stream may have
+//     re-initializes from the current MAX(id) of the shard because the stream may have
 //     advanced while another node held the lock.
 //  4. Drain ProcessBatch until idle, then wait PollInterval, repeat.
 //  5. On any ProcessBatch error: log via ErrorFn, release lock, retry from
@@ -88,7 +88,7 @@ type LockWorker struct {
 
 	// InitCursor is called once per lock acquisition (NOT once per
 	// LockWorker lifetime) to bootstrap the cursor value from PollPool.
-	// Typically implemented as SELECT COALESCE(MAX(id), 0) FROM <stream_table>.
+	// See Worker.InitCursor for the typical implementation.
 	InitCursor func(ctx context.Context, pool *pgxpool.Pool) (int64, error)
 
 	// ProcessBatch fetches and delivers the next batch. See Worker.ProcessBatch

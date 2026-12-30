@@ -613,17 +613,6 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 		return errors.New("postgres map broker: already running")
 	}
 
-	// Pre-initialize the outbox cursor before launching worker goroutines so
-	// that any message published after RegisterEventHandler returns is
-	// guaranteed to be delivered. Without this, a goroutine scheduled late
-	// could call initOutboxCursor after a message was already inserted, see
-	// that ID as MAX(id), and silently skip it.
-	initialCursor, err := e.initOutboxCursor(e.cancelCtx, e.pool)
-	if err != nil {
-		e.logErrorMsg("pre-init outbox cursor", err)
-		initialCursor = 0
-	}
-
 	if len(e.readPools) > 0 {
 		pgshard.LogCheck(e.cancelCtx, e.pool, e.logErrorMsg)
 	}
@@ -635,13 +624,27 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 			return fmt.Errorf("postgres map broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
+			e.goWorker(func() { e.runOutboxWorkerWithLock(i) })
 		}
 	} else {
 		// Start outbox workers: one per shard. Per-shard serialization (FOR UPDATE
 		// on shard_lock) + one-shard-per-worker eliminates BIGSERIAL gaps.
-		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorker(i, initialCursor) })
+		// Read the cursors before launching worker goroutines, so that any
+		// message committed after RegisterEventHandler returns is delivered: a
+		// goroutine scheduled late could see the id of that message as MAX(id)
+		// and skip it. A cursor must not default to 0 when the read fails, all
+		// the rows kept would be delivered again.
+		cursors := make([]int64, e.conf.NumShards)
+		for i := range cursors {
+			pool, _ := e.outboxWorkerConfig(i)
+			cursor, err := e.initOutboxCursor(e.cancelCtx, pool, i)
+			if err != nil {
+				return fmt.Errorf("postgres map broker: init outbox cursor of shard %d: %w", i, err)
+			}
+			cursors[i] = cursor
+		}
+		for i, cursor := range cursors {
+			e.goWorker(func() { e.runOutboxWorker(i, cursor) })
 		}
 	}
 
@@ -1881,12 +1884,16 @@ func (e *PostgresMapBroker) outboxWorkerConfig(workerIdx int) (*pgxpool.Pool, []
 }
 
 // initOutboxCursor bootstraps an outbox worker cursor from the current
-// MAX(id) of the stream table. Used as the InitCursor callback for both
-// pgoutbox.Worker and pgoutbox.LockWorker.
-func (e *PostgresMapBroker) initOutboxCursor(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+// MAX(id) of its shard in the stream table.
+//
+// The cursor is per shard: ids follow the commit order only within a shard, so
+// MAX(id) of the whole table may be ahead of a row of this shard which is not
+// committed yet. The pool must be the one the worker polls: a replica may not
+// have replayed the rows the primary already has.
+func (e *PostgresMapBroker) initOutboxCursor(ctx context.Context, pool *pgxpool.Pool, shardID int) (int64, error) {
 	var cursor int64
 	err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COALESCE(MAX(id), 0) FROM %s`, e.names.stream)).Scan(&cursor)
+		`SELECT COALESCE(MAX(id), 0) FROM %s WHERE shard_id = $1`, e.names.stream), shardID).Scan(&cursor)
 	return cursor, err
 }
 
@@ -1938,7 +1945,7 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 //
 // Thin wrapper around pgoutbox.LockWorker. All map-specific logic stays in
 // processOutboxBatch, called via a closure that captures a per-worker buf.
-func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor int64) {
+func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int) {
 	pollPool, shards := e.outboxWorkerConfig(workerIdx)
 
 	allocHint := e.conf.Outbox.BatchSize
@@ -1967,7 +1974,7 @@ func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor
 		// acquisition and this snapshot is recovered subscriber-side via
 		// insufficient_state.
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
-			cursor, err := e.initOutboxCursor(ctx, p)
+			cursor, err := e.initOutboxCursor(ctx, p, workerIdx)
 			if err == nil {
 				e.workersInitialized[workerIdx].Store(true)
 			}
