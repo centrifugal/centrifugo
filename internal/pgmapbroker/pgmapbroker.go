@@ -1815,12 +1815,24 @@ func (e *PostgresMapBroker) Stats(ctx context.Context, ch string) (centrifuge.Ma
 }
 
 // Clear deletes all data for a channel.
+//
+// It takes the shard lock first, as publish, remove and expire_keys do.
+// Without it, Clear and a concurrent publish deadlock, as they lock rows of
+// the channel in a different order, and rows of a publish which commits
+// meanwhile are left. Read committed, as the DELETEs must see what was
+// committed while Clear waited for the lock.
 func (e *PostgresMapBroker) Clear(ctx context.Context, ch string, _ centrifuge.MapClearOptions) error {
-	tx, err := e.pool.Begin(ctx)
+	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, fmt.Sprintf(
+		`SELECT 1 FROM %s WHERE shard_id = abs(hashtext($1)::bigint) %% $2 FOR UPDATE`, e.names.shardLock),
+		ch, e.conf.NumShards)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE channel = $1`, e.names.stream), ch)
 	if err != nil {
 		return err
