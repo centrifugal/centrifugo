@@ -52,7 +52,9 @@ type Worker struct {
 
 	// InitCursor is called once at startup (with in-place retry on error)
 	// to bootstrap the cursor value. Typically implemented as
-	// SELECT COALESCE(MAX(id), 0) FROM <stream_table> on the Pool.
+	// SELECT COALESCE(MAX(id), 0) FROM <stream_table> WHERE shard_id = <shard>
+	// on the Pool. The MAX must be of the shard: ids follow the commit order
+	// only within it.
 	InitCursor func(ctx context.Context, pool *pgxpool.Pool) (int64, error)
 
 	// ProcessBatch fetches and delivers the next batch of rows whose id

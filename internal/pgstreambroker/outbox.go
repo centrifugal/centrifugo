@@ -29,13 +29,18 @@ func (e *PostgresStreamBroker) outboxWorkerConfig(workerIdx int) (*pgxpool.Pool,
 	return pool, []int{workerIdx}
 }
 
-// initOutboxCursor bootstraps the outbox worker cursor from MAX(id) of the
-// history table. Any rows committed before the worker started are skipped
-// (at-most-once live delivery; reachable via History recovery).
-func (e *PostgresStreamBroker) initOutboxCursor(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+// initOutboxCursor bootstraps an outbox worker cursor from MAX(id) of its
+// shard in the history table. Any rows committed before the worker started
+// are skipped (at-most-once live delivery; reachable via History recovery).
+//
+// The cursor is per shard: ids follow the commit order only within a shard, so
+// MAX(id) of the whole table may be ahead of a row of this shard which is not
+// committed yet. The pool must be the one the worker polls: a replica may not
+// have replayed the rows the primary already has.
+func (e *PostgresStreamBroker) initOutboxCursor(ctx context.Context, pool *pgxpool.Pool, shardID int) (int64, error) {
 	var cursor int64
 	err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COALESCE(MAX(id), 0) FROM %s`, e.names.stream)).Scan(&cursor)
+		`SELECT COALESCE(MAX(id), 0) FROM %s WHERE shard_id = $1`, e.names.stream), shardID).Scan(&cursor)
 	return cursor, err
 }
 
@@ -67,14 +72,14 @@ func (e *PostgresStreamBroker) runOutboxWorker(workerIdx int, initialCursor int6
 // Wraps pgoutbox.LockWorker which uses a session-level advisory lock so only
 // one node per shard polls at a time.
 //
-// The initialCursor parameter is intentionally unused — pgoutbox.LockWorker
+// It takes no start cursor, unlike runOutboxWorker: pgoutbox.LockWorker
 // calls InitCursor on every lock acquisition (not just at startup) so the
 // cursor can catch up to MAX(id) after another node held the lock. Returning
 // a fixed startup value here is not a correctness bug (subscribers dedup by
 // offset; the position-check loop + history recovery close any live gap) but
 // it costs O(rows_since_startup) of re-fanout work on every re-acquisition.
 // Querying fresh MAX(id) each time keeps the steady-state cost bounded.
-func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int, _ int64) {
+func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int) {
 	pollPool, shards := e.outboxWorkerConfig(workerIdx)
 
 	lw := &pgoutbox.LockWorker{
@@ -88,7 +93,7 @@ func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int, _ int64) {
 		EmptyReadRetryDelay: pgoutbox.EmptyReadRetryDelayFor(pollPool, e.pool),
 		RetryInterval:       e.conf.Outbox.AdvisoryLockRetryInterval,
 		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
-			cursor, err := e.initOutboxCursor(ctx, p)
+			cursor, err := e.initOutboxCursor(ctx, p, workerIdx)
 			if err == nil {
 				e.workersInitialized[workerIdx].Store(true)
 			}

@@ -49,7 +49,7 @@ func TestPostgresStreamBroker_EmptyOutboxBatchDoesNotAllocateBatchBuffers(t *tes
 
 	// No event handler is registered, so no outbox workers run: only the
 	// calls below poll the outbox.
-	cursor, err := e.initOutboxCursor(ctx, e.pool)
+	cursor, err := e.initOutboxCursor(ctx, e.pool, 0)
 	require.NoError(t, err)
 
 	perCall := allocBytesPerCall(50, func() {
