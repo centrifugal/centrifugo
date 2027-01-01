@@ -1818,12 +1818,24 @@ func (e *PostgresMapBroker) Stats(ctx context.Context, ch string) (centrifuge.Ma
 }
 
 // Clear deletes all data for a channel.
+//
+// It takes the shard lock first, as publish, remove and expire_keys do.
+// Without it, Clear and a concurrent publish deadlock, as they lock rows of
+// the channel in a different order, and rows of a publish which commits
+// meanwhile are left. Read committed, as the DELETEs must see what was
+// committed while Clear waited for the lock.
 func (e *PostgresMapBroker) Clear(ctx context.Context, ch string, _ centrifuge.MapClearOptions) error {
-	tx, err := e.pool.Begin(ctx)
+	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, fmt.Sprintf(
+		`SELECT 1 FROM %s WHERE shard_id = abs(hashtext($1)::bigint) %% $2 FOR UPDATE`, e.names.shardLock),
+		ch, e.conf.NumShards)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE channel = $1`, e.names.stream), ch)
 	if err != nil {
 		return err
@@ -1844,7 +1856,37 @@ func (e *PostgresMapBroker) Clear(ctx context.Context, ch string, _ centrifuge.M
 	if err != nil {
 		return err
 	}
+	// A channel without valid options is cleared too, nobody can be subscribed to it.
+	chOpts, err := centrifuge.ResolveAndValidateMapChannelOptions(e.node.Config().Map.GetMapChannelOptions, ch)
+	if err == nil && chOpts.Mode.HasStream() {
+		if err := e.insertClearMarker(ctx, tx, ch); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
+}
+
+// insertClearMarker makes connected subscribers load the cleared state now, not
+// after the next publication. The row has an epoch no subscriber has, so instead
+// of delivering it the server ends the subscription with insufficient state, and
+// the client subscribes again. A client which is subscribing at that moment, or
+// has a server-side subscription, is disconnected with it and reconnects. Reads
+// of the stream only return rows of the current epoch, so they never return it.
+//
+// The offset is not 0, which is delivered without a check of the epoch, and not
+// 1, which a subscriber without an epoch would take as its first publication.
+// Subscribers of ephemeral maps have no position to check: don't use it there.
+func (e *PostgresMapBroker) insertClearMarker(ctx context.Context, tx pgx.Tx, ch string) error {
+	_, err := tx.Exec(ctx, fmt.Sprintf(`
+		WITH marker AS (
+			INSERT INTO %s (channel, channel_offset, epoch, key, removed, shard_id)
+			VALUES ($1::text, 2, substr(md5(random()::text || random()::text), 1, 8), '', TRUE,
+				abs(hashtext($1::text)::bigint) %% $2)
+			RETURNING shard_id
+		)
+		SELECT pg_notify($3, shard_id::text) FROM marker
+	`, e.names.stream), ch, e.conf.NumShards, e.names.notifyChannel)
+	return err
 }
 
 // ============================================================================
