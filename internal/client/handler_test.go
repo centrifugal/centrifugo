@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"fmt"
 	"testing"
 	"time"
 
@@ -1052,6 +1053,48 @@ func TestClientPublishAllowed(t *testing.T) {
 
 // A client publish goes into a stream, so it's refused in a namespace with
 // another subscription type: map channels are published into with a map publish.
+func TestClientPublishInvalidUTF8(t *testing.T) {
+	cases := []struct {
+		format  string
+		wantErr error
+	}{
+		{configtypes.PublicationDataFormatJSON, centrifuge.ErrorBadRequest},
+		{configtypes.PublicationDataFormatJSONObject, centrifuge.ErrorBadRequest},
+		{configtypes.PublicationDataFormatBinary, nil},
+		{"", nil},
+	}
+	for _, proxyEnabled := range []bool{false, true} {
+		for _, tt := range cases {
+			t.Run(fmt.Sprintf("proxy=%v_format=%q", proxyEnabled, tt.format), func(t *testing.T) {
+				node := tools.NodeWithMemoryEngineNoHandlers()
+				defer func() { _ = node.Shutdown(context.Background()) }()
+
+				cfg := config.DefaultConfig()
+				cfg.Channel.WithoutNamespace.PublishForClient = true
+				cfg.Channel.WithoutNamespace.PublishForAnonymous = true
+				cfg.Channel.WithoutNamespace.PublishProxyEnabled = proxyEnabled
+				cfg.Channel.Proxy.Publish.Endpoint = "http://localhost:3000/publish"
+				cfg.Channel.WithoutNamespace.PublicationDataFormat = tt.format
+				cfgContainer, err := config.NewContainer(cfg)
+				require.NoError(t, err)
+				h := NewHandler(node, cfgContainer, hmacJWTVerifier(t, cfgContainer), nil, &ProxyMap{})
+
+				proxyCalled := false
+				publishProxy := func(proxy.Client, centrifuge.PublishEvent, configtypes.ChannelOptions, proxy.PerCallData) (centrifuge.PublishReply, error) {
+					proxyCalled = true
+					return centrifuge.PublishReply{}, nil
+				}
+				_, err = h.OnPublish(&centrifuge.Client{}, centrifuge.PublishEvent{
+					Channel: "test1",
+					Data:    []byte("{\"text\":\"\xff\"}"),
+				}, publishProxy)
+				require.Equal(t, tt.wantErr, err)
+				require.Equal(t, proxyEnabled && tt.wantErr == nil, proxyCalled)
+			})
+		}
+	}
+}
+
 func TestClientPublishSubscriptionType(t *testing.T) {
 	node := tools.NodeWithMemoryEngineNoHandlers()
 	defer func() { _ = node.Shutdown(context.Background()) }()
