@@ -67,12 +67,12 @@ github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6r
 github.com/cenkalti/backoff/v7 v7.1.5 h1:hAo3Gz+YMtklWHFpMR8onWM60gobDU0k4IhSyrXiFf8=
 github.com/cenkalti/backoff/v7 v7.1.5/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=
-github.com/centrifugal/centrifuge v0.40.2-0.20270101084817-79822c205a89 h1:FrVWuixIrUEd6SBsaFIi4Jd2t7iBu7It+sLDOkqMM+A=
-github.com/centrifugal/centrifuge v0.40.2-0.20270101084817-79822c205a89/go.mod h1:L2j0f7GnY5Nfcyx8h5Ay9cPcjuGt13rrqzUOYNT5Bw8=
+github.com/centrifugal/centrifuge v0.40.2-0.20270101120930-9ef27dff34ea h1:vmEDE0aUWfSVvTwPc9F1ZeDMdN6lLuWRlZ7I8PmTcuI=
+github.com/centrifugal/centrifuge v0.40.2-0.20270101120930-9ef27dff34ea/go.mod h1:6VrVc4RqV+6vEEBZufM1tVrGFsjuPHYT49wxCDqqwsA=
 github.com/centrifugal/fdelta v0.0.3 h1:sYD/zCXH2xYDcELPPztXsF7VCZb6vtiRBEVCYjgzHj4=
 github.com/centrifugal/fdelta v0.0.3/go.mod h1:9coq4YBCDBGhScGS9KcKeGSW9xQ+Kzq3tcFiK0n5OcE=
-github.com/centrifugal/protocol v0.23.2-0.20261223190753-a60f6b1c9920 h1:UdE9zIb5mF4jl0RJJnmavkOYdFFgy0e8JTpQfCPGtqA=
-github.com/centrifugal/protocol v0.23.2-0.20261223190753-a60f6b1c9920/go.mod h1:K8qKv/y8ujLbYYN/orINUBaKDMmjTrpE9++vFT6x68E=
+github.com/centrifugal/protocol v0.23.2-0.20270101120721-2a6423649bc6 h1:hEABlaYl/CYGpCMM5dF4oJIZGOtdgG/lNRSqHjlvEdo=
+github.com/centrifugal/protocol v0.23.2-0.20270101120721-2a6423649bc6/go.mod h1:K8qKv/y8ujLbYYN/orINUBaKDMmjTrpE9++vFT6x68E=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/client9/misspell v0.3.4/go.mod h1:qj6jICC3Q7zFZvVWo7KLAzC3yx5G7kyvSDkc90ppPyw=
