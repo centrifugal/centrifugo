@@ -53,7 +53,7 @@ jobs:
         id: golangci-lint-version
         run: echo "version=$(cat .golangci-lint-version)" >> "$GITHUB_OUTPUT"
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: ${{ steps.golangci-lint-version.outputs.version }}
           args: --timeout 10m0s --verbose
