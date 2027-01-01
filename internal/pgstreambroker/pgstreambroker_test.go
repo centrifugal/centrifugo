@@ -1489,7 +1489,7 @@ func TestPostgresStreamBroker_HistoryDoesNotRefreshMetaTTL(t *testing.T) {
 // TestPostgresStreamBroker_RemoveHistoryRaceWithPublish runs concurrent
 // publish + RemoveHistory and verifies the broker remains consistent.
 // The shard lock on RemoveHistory ensures any in-progress publish either
-// commits before the DELETE or runs after.
+// commits before the UPDATE or runs after.
 func TestPostgresStreamBroker_RemoveHistoryRaceWithPublish(t *testing.T) {
 	t.Parallel()
 	e, _, _ := newTestPostgresStreamBroker(t)

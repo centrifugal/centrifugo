@@ -183,8 +183,8 @@ func (e *PostgresStreamBroker) History(ctx context.Context, ch string, opts cent
 	return pubs, streamPos, nil
 }
 
-// RemoveHistory wipes publications (kind=0) for a channel via the
-// __PREFIX__remove_history SQL function.
+// RemoveHistory removes publications of a channel from history via the
+// __PREFIX__remove_history SQL function. Those not delivered yet still are.
 func (e *PostgresStreamBroker) RemoveHistory(ctx context.Context, ch string) error {
 	query := fmt.Sprintf(`SELECT %s($1, $2)`, e.names.removeHistory)
 	if _, err := e.pool.Exec(ctx, query, ch, e.conf.NumShards); err != nil {
