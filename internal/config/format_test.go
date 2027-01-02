@@ -30,6 +30,12 @@ func TestValidatePublicationData(t *testing.T) {
 			wantErr: true,
 			errMsg:  "data required",
 		},
+		{
+			name:    "default format - invalid UTF-8 allowed",
+			data:    []byte("{\"key\": \"\xff\"}"),
+			format:  "",
+			wantErr: false,
+		},
 		// JSON format tests
 		{
 			name:    "json format - valid json object",
@@ -65,6 +71,13 @@ func TestValidatePublicationData(t *testing.T) {
 		{
 			name:    "json format - empty data",
 			data:    []byte{},
+			format:  configtypes.PublicationDataFormatJSON,
+			wantErr: true,
+			errMsg:  "data is not valid JSON",
+		},
+		{
+			name:    "json format - invalid UTF-8",
+			data:    []byte("{\"key\": \"\xff\"}"),
 			format:  configtypes.PublicationDataFormatJSON,
 			wantErr: true,
 			errMsg:  "data is not valid JSON",
@@ -124,7 +137,20 @@ func TestValidatePublicationData(t *testing.T) {
 			wantErr: true,
 			errMsg:  "data is not valid JSON object",
 		},
+		{
+			name:    "json_object format - invalid UTF-8",
+			data:    []byte("{\"key\": \"\xff\"}"),
+			format:  configtypes.PublicationDataFormatJSONObject,
+			wantErr: true,
+			errMsg:  "data is not valid JSON object",
+		},
 		// Binary format tests
+		{
+			name:    "binary format - invalid UTF-8 allowed",
+			data:    []byte("{\"key\": \"\xff\"}"),
+			format:  configtypes.PublicationDataFormatBinary,
+			wantErr: false,
+		},
 		{
 			name:    "binary format - binary data allowed",
 			data:    []byte{0x01, 0x02, 0x03},

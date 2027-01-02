@@ -953,6 +953,44 @@ func nodeWithMapSupport(cfgContainer *config.Container) *centrifuge.Node {
 	return n
 }
 
+// TestPublishAPI_InvalidUTF8 ensures publish checks the encoding of JSON data in
+// channels with a JSON publication_data_format only.
+func TestPublishAPI_InvalidUTF8(t *testing.T) {
+	data := []byte("{\"v\":\"\xff\"}")
+	cases := []struct {
+		format     string
+		wantReject bool
+	}{
+		{configtypes.PublicationDataFormatJSON, true},
+		{configtypes.PublicationDataFormatJSONObject, true},
+		{configtypes.PublicationDataFormatBinary, false},
+		{"", false},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("format=%q", c.format), func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Channel.WithoutNamespace.PublicationDataFormat = c.format
+			cfgContainer, err := config.NewContainer(cfg)
+			require.NoError(t, err)
+			node := nodeWithMemoryEngine()
+			defer func() { _ = node.Shutdown(context.Background()) }()
+
+			api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test"})
+			for _, req := range []*PublishRequest{
+				{Channel: "test", Data: data},
+				{Channel: "test", B64Data: base64.StdEncoding.EncodeToString(data)},
+			} {
+				resp := api.Publish(context.Background(), req)
+				if c.wantReject {
+					require.Equal(t, ErrorBadRequest, resp.Error)
+				} else {
+					require.Nil(t, resp.Error)
+				}
+			}
+		})
+	}
+}
+
 // TestMapPublishAPI_DataFormat ensures map_publish applies the namespace
 // publication_data_format policy, same as the stream Publish endpoint does.
 func TestMapPublishAPI_DataFormat(t *testing.T) {
@@ -973,6 +1011,7 @@ func TestMapPublishAPI_DataFormat(t *testing.T) {
 		// b64data must be validated after decoding, not before.
 		{configtypes.PublicationDataFormatJSONObject, nil, base64.StdEncoding.EncodeToString([]byte(`{"v":1}`)), false},
 		{configtypes.PublicationDataFormatJSONObject, nil, base64.StdEncoding.EncodeToString([]byte(`nope`)), true},
+		{configtypes.PublicationDataFormatJSON, nil, base64.StdEncoding.EncodeToString([]byte("{\"v\":\"\xff\"}")), true},
 	}
 	for i, c := range cases {
 		t.Run(fmt.Sprintf("%d_format=%q", i, c.format), func(t *testing.T) {

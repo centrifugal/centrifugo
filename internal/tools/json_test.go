@@ -85,6 +85,26 @@ func TestIsValidJSON(t *testing.T) {
 			input:    []byte(`{key: "value"}`),
 			expected: false,
 		},
+		{
+			name:     "non-ASCII UTF-8",
+			input:    []byte(`"ключ é 😀"`),
+			expected: true,
+		},
+		{
+			name:     "invalid UTF-8 in string",
+			input:    []byte("{\"key\": \"\xff\"}"),
+			expected: false,
+		},
+		{
+			name:     "invalid UTF-8 in key",
+			input:    []byte("{\"\xff\": 1}"),
+			expected: false,
+		},
+		{
+			name:     "invalid UTF-8 - encoded surrogate",
+			input:    []byte("{\"key\": \"\xed\xa0\x80\"}"),
+			expected: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -166,6 +186,26 @@ func TestIsValidJSONObject(t *testing.T) {
 		{
 			name:     "invalid json - trailing comma",
 			input:    []byte(`{"key": "value",}`),
+			expected: false,
+		},
+		{
+			name:     "non-ASCII UTF-8",
+			input:    []byte(`{"ключ": "é 😀"}`),
+			expected: true,
+		},
+		{
+			name:     "invalid UTF-8 in string",
+			input:    []byte("{\"key\": \"\xff\"}"),
+			expected: false,
+		},
+		{
+			name:     "invalid UTF-8 in key",
+			input:    []byte("{\"\xff\": 1}"),
+			expected: false,
+		},
+		{
+			name:     "invalid UTF-8 - encoded surrogate",
+			input:    []byte("{\"key\": \"\xed\xa0\x80\"}"),
 			expected: false,
 		},
 	}
